@@ -1,0 +1,74 @@
+#!/system/bin/sh
+# This supervisor itself runs in a private mount namespace. Never proxy these
+# commands to an existing daemon in Android's mount namespace.
+set -eu
+ROOT=$1
+CONTROL=$2
+ENGINE=/data/local/Droidspaces/bin/droidspaces
+NAME=$3
+export DS_NO_PROXY=1
+case "$NAME" in androix-[0-9]*) ;; *) exit 72;; esac
+/system/bin/toybox mount -t tmpfs -o rslave none /
+# The installed engine invokes cmd/dumpsys for global Android power tweaks.
+# Mask only those executables in this private namespace; DroidDesk handles its
+# own foreground service/wakelock and preserves the user's Android settings.
+printf '#!/system/bin/sh\nexit 0\n' > "$CONTROL/host-noop"
+chmod 755 "$CONTROL/host-noop"
+for target in /system/bin/cmd /system/bin/dumpsys; do
+    /system/bin/toybox mount -o bind "$CONTROL/host-noop" "$target"
+done
+# Inherit a private suid-enabled root, without remounting Android's /data.
+/system/bin/toybox mount -o bind "$ROOT" "$ROOT"
+chroot "$ROOT" /usr/bin/python3 -c '
+import ctypes, os
+libc = ctypes.CDLL(None, use_errno=True)
+libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_void_p]
+if libc.mount(None, b"/", None, 4096 | 32 | 4, None) != 0:
+    raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+'
+CONFIG="$CONTROL/droidspaces.config"
+# Refuse to adopt a same-named container created outside this app.
+REGISTRY="/data/local/Droidspaces/Containers/$NAME/container.config"
+if [ -f "$REGISTRY" ]; then
+    REGISTERED_ROOT=$(sed -n 's/^rootfs_path=//p' "$REGISTRY")
+    [ "$REGISTERED_ROOT" -ef "$ROOT" ] || { echo 'Container name belongs to another workspace; refusing to change it.'; exit 72; }
+fi
+if "$ENGINE" --name="$NAME" pid 2>/dev/null | grep -Eq '^[0-9]+$'; then
+    echo 'DroidDesk container is already running. Stop it in Droidspaces first.'; exit 73
+fi
+SOCKET=$(cat "$CONTROL/x11-socket-dir")
+[ -S "$SOCKET/X0" ] || { echo 'Embedded display socket is unavailable.'; exit 74; }
+printf 'name=%s\nrootfs_path=%s\nnet_mode=host\nselinux_permissive=0\nenable_hw_access=0\nenable_gpu_mode=%s\nbind_mounts=%s:/run/androix,%s:/tmp/.X11-unix:ro\n' \
+    "$NAME" "$ROOT" "$([ "$(cat "$CONTROL/graphics")" = auto ] && echo 1 || echo 0)" "$CONTROL" "$SOCKET" > "$CONFIG"
+chmod 600 "$CONFIG"
+DNS=$(sed -n 's/^nameserver //p' "$CONTROL/resolv.conf" | tr '\n' ',' | sed 's/,$//')
+printf 'dns_servers=%s\n' "$DNS" >> "$CONFIG"
+MEMORY=$(cat "$CONTROL/container-memory" 2>/dev/null || echo 0)
+case "$MEMORY" in 2|4|6|8) printf 'memory_limit=%s\n' "$((MEMORY * 1073741824))" >> "$CONFIG";; esac
+OWNED=0
+cleanup() {
+    if [ "$OWNED" = 1 ]; then
+        /system/bin/timeout -k 3 20 "$ENGINE" --name="$NAME" stop || true
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+OWNED=1
+"$ENGINE" --config="$CONFIG" start
+echo 'Droidspaces container started; waiting for Debian login services.'
+"$ENGINE" --name="$NAME" run /bin/bash -c 'for i in {1..45}; do [ -S /run/dbus/system_bus_socket ] && systemctl is-active --quiet systemd-logind && exit 0; sleep 1; done; echo "Debian login services did not start"; exit 1'
+"$ENGINE" --name="$NAME" run /usr/bin/env ANDROIX_CONTAINER=1 /bin/bash /run/androix/desktop.sh &
+CHILD=$!
+# Count missed service updates while the guest is awake. Time spent in
+# Android suspend or a wall-clock correction is not a crashed service.
+PREVIOUS=
+MISSED=0
+while kill -0 "$CHILD" 2>/dev/null; do
+    [ ! -e "$CONTROL/stop" ] || exit 130
+    LAST=$(cat "$CONTROL/heartbeat" 2>/dev/null || echo 0)
+    if [ "$LAST" = "$PREVIOUS" ]; then MISSED=$((MISSED + 1)); else MISSED=0; fi
+    PREVIOUS=$LAST
+    [ "$MISSED" -le 45 ] || exit 131
+    sleep 1
+done
+wait "$CHILD"

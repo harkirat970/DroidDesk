@@ -1,0 +1,75 @@
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('proton', Path(__file__).parents[2] / 'main/assets/runtime/proton.py')
+proton = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proton)
+
+
+class ProtonTest(unittest.TestCase):
+    def test_wrapper_preserves_valve_files_and_refreshes_after_update(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                proton.os, 'confstr', return_value='glibc 2.36', create=True):
+            path = Path(folder)
+            wrapper = path / 'linuxarm64/steam-launch-wrapper'
+            wrapper.parent.mkdir()
+            original = b'\x7fELF\0GLIBC_2.38'
+            for version in (b'1', b'2'):
+                wrapper.write_bytes(original + version)
+                proton.register_wrapper(path)
+                managed = wrapper.read_bytes()
+                self.assertIn(b'SteamLinuxRuntime_4-arm64', managed)
+                self.assertIn(b'PROTON', managed)
+                proton.register_wrapper(path)
+                self.assertEqual(managed, wrapper.read_bytes())
+            self.assertEqual({p.read_bytes() for p in wrapper.parent.glob('*.valve-*')},
+                             {original + b'1', original + b'2'})
+
+    def test_unrelated_wrapper_is_preserved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            wrapper = base / 'linuxarm64/steam-launch-wrapper'
+            wrapper.parent.mkdir()
+            wrapper.write_bytes(b'#!/bin/sh\ncustom')
+            proton.register_wrapper(base)
+            self.assertEqual(wrapper.read_bytes(), b'#!/bin/sh\ncustom')
+
+    def test_wine_loader(self):
+        original = b'\x7fELF\x02\x01' + bytes(12) + b'\xb7\0/lib/ld-linux-aarch64.so.1\0more'
+        result = proton.wine_binary(original, '/run/user/1000/dpa51993/l')
+        self.assertEqual(len(result), len(original))
+        self.assertIn(b'/run/user/1000/dpa51993/l\0', result)
+        self.assertTrue(result.endswith(b'more'))
+        for broken in [original * 2, original[1:], original.replace(b'\xb7', b'\x03')]:
+            with self.assertRaises(ValueError):
+                proton.wine_binary(broken, '/ld')
+        with self.assertRaises(ValueError):
+            proton.wine_binary(original, '/ld' * 30)
+
+    def test_register_twice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            proton.register(path)
+            proton.register(path)
+            tool = path / 'compatibilitytools.d/DriodDesk'
+            self.assertIn('drioddesk-proton', (tool / 'compatibilitytool.vdf').read_text())
+            self.assertNotIn('require_tool_appid', (tool / 'toolmanifest.vdf').read_text())
+            self.assertIn('"$@"', (tool / 'launch').read_text())
+            with self.assertRaisesRegex(ValueError, 'Proton 11'):
+                proton.locate(path)
+
+    def test_port_of_call_only(self):
+        args = ['waitforexitandrun', '/games/Port of Call/PortOfCall.exe']
+        self.assertEqual(proton.game_args(args, '356520'), args + ['-force-d3d11'])
+        self.assertEqual(proton.game_args(args, '999'), args)
+        explicit = args + ['-force-opengl']
+        self.assertEqual(proton.game_args(explicit, '356520'), explicit)
+        setup = ['run', 'setup.exe']
+        self.assertEqual(proton.game_args(setup, '356520'), setup)
+
+
+if __name__ == '__main__':
+    unittest.main()

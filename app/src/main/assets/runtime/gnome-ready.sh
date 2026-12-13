@@ -1,0 +1,66 @@
+#!/bin/bash
+set -eu
+python3 /usr/local/lib/drioddesk/launchers.py &
+if [ "${ANDROIX_PROOT:-0}" != 1 ] && [ "${ANDROIX_CONTAINER:-0}" != 1 ]; then
+    python3 /usr/local/lib/drioddesk/package-agent.py &
+fi
+/bin/bash /usr/local/lib/drioddesk/preferences.sh
+printf '%s\n' "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/androix-session-bus"
+python3 /run/androix/hardware.py || echo 'Hardware inventory configuration could not be updated.'
+gnome-session --builtin --session=androix --autostart=/run/androix-autostart --disable-acceleration-check &
+SESSION_PID=$!
+trap 'kill "$SESSION_PID" 2>/dev/null || true' EXIT
+for attempt in $(seq 1 90); do
+    kill -0 "$SESSION_PID" 2>/dev/null || { wait "$SESSION_PID"; exit 1; }
+    if gdbus call --session --timeout 2 --dest org.gnome.Shell --object-path /org/gnome/Shell \
+        --method org.freedesktop.DBus.Properties.Get org.gnome.Shell ShellVersion >/dev/null 2>&1; then
+        # A responding Shell can coexist with gnome-session-failed. Wait for the
+        # required components to settle before declaring a usable session.
+        sleep 5
+        if pgrep -f '^/usr/libexec/gnome-session-failed|^gnome-session-failed' >/dev/null; then
+            echo 'GNOME reported a fatal session-component failure.'
+            [ "${ANDROIX_GPU_ACTIVE:-0}" != 1 ] || touch "$XDG_RUNTIME_DIR/androix-gpu-failed"
+            exit 1
+        fi
+        touch "$XDG_RUNTIME_DIR/androix-gnome-ready"
+        SHELL_PID=$(pgrep -u "$(id -u)" -x gnome-shell | head -1)
+        break
+    fi
+    sleep 1
+done
+test -f "$XDG_RUNTIME_DIR/androix-gnome-ready" || { echo 'GNOME Shell did not become ready.'; exit 1; }
+if [ "$(cat /run/androix/unlock-keyring 2>/dev/null)" = on ]; then
+    python3 /run/androix/unlock-keyring.py &
+fi
+if [ -p /run/androix/terminal.in ]; then python3 /usr/local/lib/drioddesk/terminal.py & fi
+(python3 /usr/local/lib/drioddesk/steam-install.py || echo ANDROIX_STEAM_FAILED) &
+nautilus --new-window "$HOME" >/tmp/androix-files.log 2>&1 &
+INHIBITOR=
+while kill -0 "$SESSION_PID" 2>/dev/null; do
+    # Android and GNOME have independent idle timers. Hold a session-only
+    # inhibitor while the visible app asks for it, leaving user settings alone.
+    if [ -e /run/androix/awake ]; then
+        if [ -z "$INHIBITOR" ] || ! kill -0 "$INHIBITOR" 2>/dev/null; then
+            xset s off || true
+            gnome-session-inhibit --app-id dev.androix.app --reason 'Keep screen awake' --inhibit idle --inhibit-only &
+            INHIBITOR=$!
+        fi
+    elif [ -n "$INHIBITOR" ]; then
+        kill "$INHIBITOR" 2>/dev/null || true
+        wait "$INHIBITOR" 2>/dev/null || true
+        INHIBITOR=
+        xset s default || true
+    fi
+    if [ "${ANDROIX_GPU_ACTIVE:-0}" = 1 ] && ! kill -0 "$SHELL_PID" 2>/dev/null; then
+        echo 'GPU compositor exited; recovering with software rendering.'
+        touch "$XDG_RUNTIME_DIR/androix-gpu-failed"
+        exit 79
+    fi
+    if pgrep -f '^/usr/libexec/gnome-session-failed|^gnome-session-failed' >/dev/null; then
+        echo 'GNOME session failed after startup.'
+        [ "${ANDROIX_GPU_ACTIVE:-0}" != 1 ] || touch "$XDG_RUNTIME_DIR/androix-gpu-failed"
+        exit 1
+    fi
+    sleep 3
+done
+wait "$SESSION_PID"

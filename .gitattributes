@@ -1,0 +1,10 @@
+* text=auto
+app/src/main/assets/runtime/*.sh text eol=lf
+app/src/main/assets/runtime/*.py text eol=lf
+app/src/main/assets/runtime/*.js text eol=lf
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+*.so binary
+*.jar binary
+*.zip binary
+*.gz binary
