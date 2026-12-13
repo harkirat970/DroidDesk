@@ -20,3 +20,4 @@ signing.properties
 third_party/gpu/turnip-*/
 third_party/gpu/turnip-*.zip
 third_party/x11/source/
+/release/

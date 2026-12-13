@@ -25,7 +25,7 @@ class KeyringTest(unittest.TestCase):
             return reply
 
         self.bus.call_sync.side_effect = call
-        self.module.unlock(self.bus)
+        return self.module.unlock(self.bus, b'test credential')
 
     def test_first_login_does_not_create_or_replace_a_collection(self):
         self.run_with(('/',))
@@ -35,12 +35,14 @@ class KeyringTest(unittest.TestCase):
         self.run_with(('/collection',), (False,))
         self.assertEqual(self.methods, ['ReadAlias', 'Get'])
 
-    def test_native_prompt_is_requested_only_once(self):
-        self.run_with(('/collection',), (True,), ([], '/prompt'), ())
-        self.assertEqual(self.methods, ['ReadAlias', 'Get', 'Unlock', 'Prompt'])
-        self.bus.signal_unsubscribe.assert_called_once()
+    def test_saved_secret_unlocks_without_a_prompt(self):
+        self.assertTrue(self.run_with(('/collection',), (True,), ('', '/session'), (), (False,), ()))
+        self.assertEqual(self.methods, ['ReadAlias', 'Get', 'OpenSession', 'UnlockWithMasterPassword', 'Get', 'Close'])
 
-    def test_immediate_unlock_needs_no_dialog(self):
-        self.run_with(('/collection',), (True,), (['/collection'], '/'))
-        self.assertEqual(self.methods, ['ReadAlias', 'Get', 'Unlock'])
-        self.bus.signal_subscribe.assert_not_called()
+    def test_no_stored_secret_never_requests_unlock(self):
+        self.assertFalse(self.module.unlock(self.bus, b''))
+        self.bus.call_sync.assert_not_called()
+
+    def test_failed_unlock_closes_session(self):
+        self.assertFalse(self.run_with(('/collection',), (True,), ('', '/session'), (), (True,), ()))
+        self.assertEqual(self.methods[-1], 'Close')

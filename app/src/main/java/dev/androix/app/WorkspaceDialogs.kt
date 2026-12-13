@@ -12,6 +12,42 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.androix.app.runtime.AccountInput
 import dev.androix.app.runtime.DesktopResolution
+import dev.androix.app.runtime.KeyringVault
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+
+@Composable
+fun KeyringDialog(dismiss: () -> Unit, saved: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var secret by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = { if (!busy) dismiss() },
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+        title = { Text("Unlock GNOME keyring") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Enter the password you set for the default keyring. It may differ from your Debian password. Anyone who can open your desktop can use its saved logins.")
+                OutlinedTextField(secret, { secret = it.take(512) }, label = { Text("Keyring password") },
+                    singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                Text(if (failed) "Couldn’t save the password on this phone." else "DroidDesk will try it when you next start GNOME.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(enabled = secret.isNotEmpty() && !busy, onClick = {
+            busy = true
+            val input = secret
+            scope.launch {
+                failed = withContext(Dispatchers.IO) { runCatching { KeyringVault.save(context, input) }.isFailure }
+                secret = ""
+                busy = false
+                if (!failed) saved()
+            }
+        }) { Text("Remember") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text("Cancel") } })
+}
 
 @Composable
 fun AccountDialog(currentUser: String?, proot: Boolean, onDismiss: () -> Unit, suggested: String, onSave: (String, String) -> Unit) {

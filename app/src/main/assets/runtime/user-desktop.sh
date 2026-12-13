@@ -24,7 +24,7 @@ trap stop_session EXIT
 trap 'exit 130' TERM INT HUP
 for pass in 1 2; do
 rm -f "$XDG_RUNTIME_DIR/androix-gnome-ready"
-setsid /bin/bash /run/androix/gnome-session.sh &
+setsid /bin/bash /run/androix/gnome-session.sh <&0 &
 SESSION_PID=$!
 for attempt in $(seq 1 100); do
     kill -0 "$SESSION_PID" 2>/dev/null || break

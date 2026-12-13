@@ -1,5 +1,10 @@
 #!/bin/bash
 set -eu
+if [ "${ANDROIX_PROOT:-0}" != 1 ] && [ "${ANDROIX_CONTAINER:-0}" != 1 ]; then
+    # Only the foreground unlock helper reads the private service pipe.
+    timeout 15 python3 -I /run/androix/unlock-keyring.py || echo 'Keyring auto-unlock unavailable.'
+fi
+exec </dev/null
 python3 /usr/local/lib/drioddesk/launchers.py &
 if [ "${ANDROIX_PROOT:-0}" != 1 ] && [ "${ANDROIX_CONTAINER:-0}" != 1 ]; then
     python3 /usr/local/lib/drioddesk/package-agent.py &
@@ -29,9 +34,6 @@ for attempt in $(seq 1 90); do
     sleep 1
 done
 test -f "$XDG_RUNTIME_DIR/androix-gnome-ready" || { echo 'GNOME Shell did not become ready.'; exit 1; }
-if [ "$(cat /run/androix/unlock-keyring 2>/dev/null)" = on ]; then
-    python3 /run/androix/unlock-keyring.py &
-fi
 if [ -p /run/androix/terminal.in ]; then python3 /usr/local/lib/drioddesk/terminal.py & fi
 (python3 /usr/local/lib/drioddesk/steam-install.py || echo ANDROIX_STEAM_FAILED) &
 nautilus --new-window "$HOME" >/tmp/androix-files.log 2>&1 &

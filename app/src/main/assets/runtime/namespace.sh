@@ -161,11 +161,12 @@ if [ "$ACTION" = configure ]; then
     chown 0:0 "$ROOT"
 fi
 exec 3<&0
-chroot "$ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/bash /run/androix/network.sh
+chroot "$ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/bash /run/androix/network.sh </dev/null 3<&-
 chroot "$ROOT" /usr/bin/env -i HOME=/root USER=root LOGNAME=root \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    TERM=xterm-256color LANG=C.UTF-8 /bin/bash "/run/androix/$ACTION.sh" <&3 &
+    TERM=xterm-256color LANG=C.UTF-8 /bin/bash "/run/androix/$ACTION.sh" <&3 3<&- &
 CHILD=$!
+exec 3<&- </dev/null
 trap 'exit 130' INT TERM HUP
 # Count missed service updates while the guest is awake. Time spent in
 # Android suspend or a wall-clock correction is not a crashed service.
@@ -179,6 +180,9 @@ while kill -0 "$CHILD" 2>/dev/null; do
     fi
     LAST=$(cat "$CONTROL/heartbeat" 2>/dev/null || echo 0)
     if [ "$ACTION" = desktop ] || [ "$ACTION" = shell ]; then
+        if [ "$ACTION" = desktop ]; then
+            sync_keyboard
+        fi
         CURRENT=$(cat "$CONTROL/devices" 2>/dev/null || true)
         if [ "$CURRENT" != "$DEVICES" ]; then
             sync_devices || echo 'Device access could not be refreshed.'

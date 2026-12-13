@@ -6,13 +6,23 @@ Debian 12 with a GNOME desktop on your Android phone. No Termux or separate disp
 
 I recommend **chroot** if your phone is rooted. Otherwise, try **PRoot**. Give it at least 8 GiB of free space and use Wi-Fi for setup.
 
-[Setup and build guide](docs/setup.md) · [Get help on Telegram](https://t.me/Deadgroupchat2) · [@harkirat970](https://github.com/harkirat970)
+**[Download the latest APK](https://github.com/harkirat970/DroidDesk/releases/latest)** · [<img src="app/src/main/res/drawable/telegram.png" width="18" alt=""> Telegram chat](https://t.me/Deadgroupchat2) · [Setup guide](docs/setup.md) · [@harkirat970](https://github.com/harkirat970)
+
+## Getting started
+
+1. Install the APK and choose chroot or PRoot. Only choose chroot if you trust the apps you plan to run as root.
+2. Pick your apps and set up your Debian account. The first install downloads GNOME and the packages you selected.
+3. Start GNOME and open **Desktop**. For a monitor or TV, try **Native** in Display settings and turn on fullscreen.
+
+Swipe up with three fingers for Activities. Swipe sideways with three fingers to switch workspaces. The **Shell** tab opens Debian directly.
 
 ## FAQ
 
 **What works?**
 
 Browsing, coding, installing Debian apps, sound, touch, and keyboard and mouse input. You can also mirror the desktop to a TV if your phone supports it.
+
+Using chroot? [Settings](docs/setup.md#session-settings) can send external keyboard shortcuts straight to GNOME and remember your keyring password.
 
 **Does it play games?**
 
@@ -30,4 +40,4 @@ Back up your Debian files before uninstalling. Removing the app deletes its work
 
 ## License
 
-DroidDesk is [GPL-3.0](LICENSE). [Third-party components](third_party/) keep their own licenses. The icon adapts the [Debian Open Use Logo](https://www.debian.org/logos/) © 1999 Software in the Public Interest, Inc., recolored and centered under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+DroidDesk is [GPL-3.0](LICENSE). [Third-party components](third_party/) keep their own licenses. The icon adapts the [Debian Open Use Logo](https://www.debian.org/logos/) © 1999 Software in the Public Interest, Inc., recolored and centered under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The Telegram logo belongs to Telegram.

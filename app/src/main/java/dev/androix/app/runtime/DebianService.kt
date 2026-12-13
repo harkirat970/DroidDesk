@@ -179,7 +179,7 @@ class DebianService : Service() {
 
     private suspend fun prepareControl(resolution: String) {
         Os.chmod(control.path, 493)
-        for (name in listOf("namespace.sh", "network.sh", "devices.sh", "performance.py", "package-agent.py", "software.py", "launchers.py", "workspace.sh", "preferences.sh", "configure.sh", "apps.sh", "media.sh", "steam-client.sh", "steam-install.py", "proton.py", "shell.sh", "terminal.py", "app-grid.js", "account.sh", "gpu.sh", "driver-import.sh", "hardware.py", "arm32.sh", "graphics.sh", "audio.sh", "container.sh", "container-watchdog.sh", "droidspaces.sh", "desktop.sh", "user-desktop.sh", "gnome-session.sh", "gnome-ready.sh", "unlock-keyring.py", "proot-session.sh", "vm.sh")) {
+        for (name in listOf("namespace.sh", "network.sh", "devices.sh", "performance.py", "package-agent.py", "software.py", "launchers.py", "workspace.sh", "preferences.sh", "configure.sh", "apps.sh", "media.sh", "steam-client.sh", "steam-install.py", "proton.py", "shell.sh", "terminal.py", "app-grid.js", "account.sh", "gpu.sh", "driver-import.sh", "hardware.py", "arm32.sh", "graphics.sh", "audio.sh", "container.sh", "container-watchdog.sh", "droidspaces.sh", "desktop.sh", "user-desktop.sh", "gnome-session.sh", "gnome-ready.sh", "unlock-keyring.py", "keyboard-grab.py", "proot-session.sh", "vm.sh")) {
             // Android's shell does not accept CRLF from Windows checkouts.
             val script = assets.open("runtime/$name").bufferedReader().use { it.readText() }
             File(control, name).writeText(script.replace("\r\n", "\n"))
@@ -199,10 +199,8 @@ class DebianService : Service() {
         Os.chmod(File(control, "audio").path, 420)
         File(control, "keyboard").writeText(getSharedPreferences("androix", MODE_PRIVATE).getBoolean("debianKeyboard", false).toString())
         Os.chmod(File(control, "keyboard").path, 420)
-        File(control, "unlock-keyring").apply {
-            writeText(if (getSharedPreferences("androix", MODE_PRIVATE).getBoolean("unlockKeyring", true)) "on" else "off")
-            Os.chmod(path, 420)
-        }
+        File(control, "unlock-keyring").delete()
+        control.listFiles()?.filter { it.name.startsWith("key-focus-") }?.forEach { it.delete() }
         val steam = getSharedPreferences("androix", MODE_PRIVATE).getBoolean("steamArm64", false)
         File(control, "steam-option").apply { writeText(if (steam) "on" else "off"); Os.chmod(path, 420) }
         HardwareInventory.write(this, control, !proot)
@@ -356,7 +354,9 @@ class DebianService : Service() {
             audio = AudioBridge(this, control).also { it.start(scope) }
         }
         RuntimeStore.change { it.copy(stage = "Starting GNOME", desktop = false) }
-        runGuest("desktop")
+        val secret = if (proot || container) null else runCatching { KeyringVault.read(this) }
+            .onFailure { RuntimeStore.log("Keyring password unavailable. Unlock the phone or update Settings.") }.getOrNull()
+        try { runGuest("desktop", secret) } finally { secret?.fill(0) }
         RuntimeStore.change { it.copy(stage = "Desktop stopped") }
     }
 

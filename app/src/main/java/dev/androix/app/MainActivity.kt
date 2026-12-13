@@ -110,7 +110,9 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var directTouch by remember { mutableStateOf(prefs.getBoolean("directTouch", true)) }
     var debianKeyboard by remember { mutableStateOf(prefs.getBoolean("debianKeyboard", false)) }
     var captureKeyboard by remember { mutableStateOf(prefs.getBoolean("captureKeyboard", false)) }
-    var unlockKeyring by remember { mutableStateOf(prefs.getBoolean("unlockKeyring", true)) }
+    var exclusiveKeyboard by remember { mutableStateOf(prefs.getBoolean("exclusiveKeyboard", false)) }
+    var unlockKeyring by remember { mutableStateOf(KeyringVault.saved(context)) }
+    var keyringSheet by remember { mutableStateOf(false) }
     fun openLink(url: String) {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -254,7 +256,9 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                 }) { Icon(Icons.Rounded.Fullscreen, "Fullscreen desktop") }
                                 TextButton(onClick = { DebianService.launch(context, DebianService.STOP) }) { Text("Stop", color = MaterialTheme.colorScheme.error) }
                             }
-                            if (runtime.nativeDisplay) X11Desktop(Modifier.fillMaxSize(), keyboardRequest, runtime.sessionResolution, clipboardSharing, directTouch && !runtime.steamFocus, zoom, activeRate, captureKeyboard)
+                            val exclusive = runtimeMode == "ROOTED" && exclusiveKeyboard && runtime.nativeDisplay
+                            ExclusiveKeyboard(exclusive)
+                            if (runtime.nativeDisplay) X11Desktop(Modifier.fillMaxSize(), keyboardRequest, runtime.sessionResolution, clipboardSharing, directTouch && !runtime.steamFocus, zoom, activeRate, captureKeyboard || exclusive)
                             else DesktopViewer(Modifier.fillMaxSize(), fullscreen = immersive)
                         }
                     } else Column(Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxSize()
@@ -314,9 +318,12 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                     }
                                     SettingsRow(Icons.Rounded.Cast, "Mirror desktop", "Wireless TV · Miracast") { mirrorError = null; mirrorSheet = true }
                                     SettingsRow(Icons.Rounded.Person, "Debian account", runtime.username ?: "Finish setup") { if (runtime.installed && !runtime.busy) accountSheet = true }
-                                    SettingsSwitch(Icons.Rounded.Lock, "Unlock keyring at startup", "GNOME asks once per session if locked", unlockKeyring) {
-                                        unlockKeyring = it
-                                        prefs.edit().putBoolean("unlockKeyring", it).apply()
+                                    if (runtimeMode == "ROOTED") SettingsSwitch(Icons.Rounded.Lock, "Remember keyring password",
+                                        if (unlockKeyring) "Unlock at desktop start. Turn off to forget." else "Optional · encrypted with Android Keystore", unlockKeyring) {
+                                        if (it) keyringSheet = true else {
+                                            KeyringVault.forget(context)
+                                            unlockKeyring = false
+                                        }
                                     }
                                 }
                                 Label("INPUT & MEDIA")
@@ -327,6 +334,10 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                     SettingsSwitch(Icons.Rounded.Keyboard, "Capture external keyboard", "Send keys to the desktop. Android keeps system shortcuts.", captureKeyboard) {
                                         captureKeyboard = it
                                         prefs.edit().putBoolean("captureKeyboard", it).apply()
+                                    }
+                                    if (runtimeMode == "ROOTED") SettingsSwitch(Icons.Rounded.KeyboardAlt, "Exclusive keyboard · root", "Route USB or Bluetooth shortcuts to GNOME. Leave Desktop to release.", exclusiveKeyboard) {
+                                        exclusiveKeyboard = it
+                                        prefs.edit().putBoolean("exclusiveKeyboard", it).apply()
                                     }
                                     SettingsSwitch(Icons.Rounded.ContentPaste, "Share clipboard", "Text only · while desktop is open", clipboardSharing) { clipboardSharing = it; prefs.edit().putBoolean("clipboard", it).apply() }
                                 }
@@ -361,7 +372,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                 SettingsGroup {
                                     SettingsRow(Icons.Rounded.Code, "DroidDesk " + BuildConfig.VERSION_NAME, "Source code on GitHub") { openLink("https://github.com/harkirat970/DroidDesk") }
                                     SettingsRow(Icons.Rounded.Person, "Made by @harkirat970", "GitHub profile") { openLink("https://github.com/harkirat970") }
-                                    SettingsRow(Icons.Rounded.Forum, "Get help", "Telegram group") { openLink("https://t.me/Deadgroupchat2") }
+                                    SettingsRow(null, "Telegram chat", "Get help from the group", R.drawable.telegram) { openLink("https://t.me/Deadgroupchat2") }
                                 }
                             }
                             Page.APPEARANCE -> {
@@ -469,6 +480,10 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                     .putString("setupUser", choice.username).putStringSet("setupExtras", choice.extras).apply()
                 installSheet = true
             }
+        }
+        if (keyringSheet) KeyringDialog({ keyringSheet = false }) {
+            unlockKeyring = true
+            keyringSheet = false
         }
         if (accountSheet) AccountDialog(runtime.username, runtimeMode == "PROOT", { accountSheet = false },
             prefs.getString("setupUser", "desktop")!!) { username, password ->
@@ -703,9 +718,11 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
     }
 }
-@Composable private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+@Composable private fun SettingsRow(icon: ImageVector?, title: String, subtitle: String, logo: Int? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        SettingIcon(icon); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(title, fontSize = 15.sp); Caption(subtitle) }
+        if (logo != null) Image(androidx.compose.ui.res.painterResource(logo), null, Modifier.size(34.dp))
+        else if (icon != null) SettingIcon(icon)
+        Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(title, fontSize = 15.sp); Caption(subtitle) }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }

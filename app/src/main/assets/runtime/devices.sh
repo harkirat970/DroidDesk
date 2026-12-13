@@ -26,6 +26,32 @@ is_gamepad() {
     [ "$#" -eq 1 ] && [ $((0x$1 & 3)) -eq 3 ]
 }
 
+# Android creates a private, short-lived FIFO only for a focused chroot
+# desktop. Pass a single read-only descriptor, never a host input directory.
+sync_keyboard() {
+    local PIPE ID IDS VENDOR PRODUCT SYS V P BUS
+    for PIPE in "$CONTROL"/key-focus-*; do
+        [ -p "$PIPE" ] && [ ! -L "$PIPE" ] || continue
+        ID=${PIPE##*/}
+        IDS=${ID#key-focus-}
+        VENDOR=${IDS%%-*}
+        IDS=${IDS#*-}
+        PRODUCT=${IDS%%-*}
+        case "$VENDOR$PRODUCT" in *[!0-9]*|'') continue;; esac
+        [ "$ID" != "${KEYBOARD_LEASE:-}" ] || continue
+        KEYBOARD_LEASE=$ID
+        for SYS in /sys/class/input/event*; do
+            read -r BUS < "$SYS/device/id/bustype" || continue
+            case "$BUS" in 0003|0005) ;; *) continue;; esac
+            read -r V < "$SYS/device/id/vendor" || continue
+            read -r P < "$SYS/device/id/product" || continue
+            [ "$((0x$V))" = "$VENDOR" ] && [ "$((0x$P))" = "$PRODUCT" ] || continue
+            chroot "$ROOT" /usr/bin/python3 -I /run/androix/keyboard-grab.py "$ID" 7<"/dev/input/${SYS##*/}" &
+        done
+    done
+    return 0
+}
+
 sync_devices() {
     local KIND A B C NODE ID DEV BUS ADDR SYS PRODUCT VENDOR PAD TARGET NUM
     mkdir -p "$ROOT/dev/input" "$ROOT/dev/bus/usb" "$ROOT/run/udev/data"
