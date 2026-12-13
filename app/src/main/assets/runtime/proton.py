@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 TOOL = '''"compatibilitytools"
 {
@@ -34,6 +35,84 @@ START = '''#!/bin/sh
 unset LD_PRELOAD LD_LIBRARY_PATH PYTHONHOME PYTHONPATH
 exec /usr/bin/python3 -I /usr/local/lib/drioddesk/proton.py "$@"
 '''
+
+
+def restore_wrapper(base):
+    """Undo only our own launcher before Steam verifies or updates its files."""
+    wrapper = base / 'linuxarm64/steam-launch-wrapper'
+    if wrapper.is_symlink() or not wrapper.is_file():
+        return
+    current = wrapper.read_bytes()
+    if not current.startswith(b"#!/bin/sh\n# DriodDesk ARM64 loader."):
+        return
+    saved = re.search(rb'steam-launch-wrapper\.valve-([a-f0-9]{16})', current)
+    if not saved:
+        raise ValueError('Cannot identify the original Steam launcher.')
+    backup = wrapper.with_name(saved.group().decode())
+    if backup.is_symlink() or not backup.is_file():
+        raise ValueError('Steam launcher backup missing. Use the Steam client repair option.')
+    data = backup.read_bytes()
+    if not data.startswith(b'\x7fELF') or hashlib.sha256(data).hexdigest()[:16] != saved[1].decode():
+        raise ValueError('Steam launcher backup checksum mismatch.')
+    with tempfile.NamedTemporaryFile(dir=wrapper.parent, delete=False) as out:
+        out.write(data)
+    try:
+        os.chmod(out.name, 0o755)
+        if not wrapper.is_symlink() and wrapper.read_bytes() == current:
+            os.replace(out.name, wrapper)
+    finally:
+        Path(out.name).unlink(missing_ok=True)
+
+
+def client_ready(base, pid):
+    # Loading both client libraries marks the handoff from the bootstrapper
+    # to Steam. A previous launch's log or stale PID file is not sufficient.
+    try:
+        process = Path('/proc') / str(pid)
+        if not (process / 'exe').samefile(base / 'steamrtarm64/steam'):
+            return False
+        maps = (process / 'maps').read_bytes()
+        return all(b'/steamrtarm64/' + name + b'\n' in maps
+                   for name in (b'steamui.so', b'steamclient.so'))
+    except OSError:
+        return False
+
+
+def run_client(base, args):
+    import fcntl
+    command = [str(base / 'steamrtarm64/steam'), *args]
+    # Secondary launches (including steam:// links) must leave the running
+    # client's game launcher alone. The lock lives only for this session.
+    with (Path(os.environ['XDG_RUNTIME_DIR']) / 'droiddesk-steam.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.execv(command[0], command)
+        try:
+            active = int((Path.home() / '.steam/steam.pid').read_text().strip())
+        except (ValueError, OSError):
+            active = 0
+        if active > 0 and client_ready(base, active):
+            os.execv(command[0], command)
+        restore_wrapper(base)
+        try:
+            register(base)
+        except (OSError, ValueError) as exc:
+            print('DroidDesk Proton registration:', exc, file=sys.stderr)
+        client = subprocess.Popen(command)
+        try:
+            deadline = time.monotonic() + 180
+            while client.poll() is None and time.monotonic() < deadline:
+                if client_ready(base, client.pid):
+                    try:
+                        register_wrapper(base)
+                    except (OSError, ValueError) as exc:
+                        print('DroidDesk game compatibility:', exc, file=sys.stderr)
+                    break
+                time.sleep(.35)
+            return client.wait()
+        finally:
+            restore_wrapper(base)
 
 
 def register_wrapper(base):
@@ -96,7 +175,7 @@ exec "$original" "$@"
 '''.replace('BACKUP_NAME', backup.name)
     if script.encode() == current:
         return
-    with tempfile.NamedTemporaryFile('w', dir=wrapper.parent, delete=False) as out:
+    with tempfile.NamedTemporaryFile('w', newline='\n', dir=wrapper.parent, delete=False) as out:
         out.write(script)
     os.chmod(out.name, 0o755)
     if wrapper.read_bytes() == current:
@@ -114,7 +193,7 @@ def register(base):
         if (target.is_file() and not target.is_symlink() and target.read_bytes() == value.encode()
                 and (name != 'launch' or os.access(target, os.X_OK))):
             continue
-        with tempfile.NamedTemporaryFile('w', dir=folder, delete=False) as out:
+        with tempfile.NamedTemporaryFile('w', newline='\n', dir=folder, delete=False) as out:
             out.write(value)
         os.chmod(out.name, 0o755 if name == 'launch' else 0o644)
         os.replace(out.name, folder / name)
@@ -215,8 +294,9 @@ def main(args):
         base = Path(args[1]).resolve()
         if (base / 'steamrtarm64/steam').is_file():
             register(base)
-            register_wrapper(base)
         return
+    if args[:1] == ['--client']:
+        sys.exit(run_client(Path(args[1]).resolve(), args[2:]))
 
     base = Path(os.environ['STEAM_COMPAT_CLIENT_INSTALL_PATH']).resolve()
     data = Path(os.environ['STEAM_COMPAT_DATA_PATH'])

@@ -10,6 +10,40 @@ spec.loader.exec_module(proton)
 
 
 class ProtonTest(unittest.TestCase):
+    def test_two_launches_restore_the_verified_binary_even_after_a_crash(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                proton.os, 'confstr', return_value='glibc 2.36', create=True):
+            base = Path(folder)
+            wrapper = base / 'linuxarm64/steam-launch-wrapper'
+            wrapper.parent.mkdir()
+            original = b'\x7fELF\0GLIBC_2.38'
+            wrapper.write_bytes(original)
+            proton.register_wrapper(base)  # Interrupted previous session
+            for _ in range(2):
+                proton.restore_wrapper(base)
+                self.assertEqual(wrapper.read_bytes(), original)
+                proton.register(base)
+                self.assertEqual(wrapper.read_bytes(), original)
+                proton.register_wrapper(base)
+                self.assertIn(b'SteamLinuxRuntime_4-arm64', wrapper.read_bytes())
+                proton.restore_wrapper(base)
+                self.assertEqual(wrapper.read_bytes(), original)
+
+    def test_restoration_preserves_an_update_and_rejects_a_damaged_backup(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                proton.os, 'confstr', return_value='glibc 2.36', create=True):
+            base = Path(folder)
+            wrapper = base / 'linuxarm64/steam-launch-wrapper'
+            wrapper.parent.mkdir()
+            wrapper.write_bytes(b'\x7fELF\0GLIBC_2.38')
+            proton.register_wrapper(base)
+            next(wrapper.parent.glob('*.valve-*')).write_bytes(b'corrupt')
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                proton.restore_wrapper(base)
+            wrapper.write_bytes(b'updated')
+            proton.restore_wrapper(base)
+            self.assertEqual(wrapper.read_bytes(), b'updated')
+
     def test_wrapper_preserves_valve_files_and_refreshes_after_update(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(
                 proton.os, 'confstr', return_value='glibc 2.36', create=True):

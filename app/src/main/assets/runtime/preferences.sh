@@ -35,10 +35,9 @@ if [ ! -f "$HOME/.config/androix-animations-v1" ]; then
     gsettings set org.gnome.desktop.interface enable-animations true
     touch "$HOME/.config/androix-animations-v1"
 fi
-if [ ! -f "$HOME/.config/androix-grid-v1" ]; then
-    python3 /run/androix/hardware.py --app-grid && touch "$HOME/.config/androix-grid-v1" ||
-        echo 'GNOME will use its standard app grid.'
-fi
+# Shell can turn off all extensions after a failed startup. A first-run
+# marker can't tell us whether the grid and Steam input hooks are active.
+python3 /run/androix/hardware.py --app-grid || echo 'GNOME will use its standard app grid.'
 if [ ! -f "$HOME/.config/androix-display-v2" ]; then
     python3 /run/androix/hardware.py --display-settings && touch "$HOME/.config/androix-display-v2" ||
         echo 'Could not migrate GTK display settings.'

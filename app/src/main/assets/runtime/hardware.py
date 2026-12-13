@@ -35,10 +35,12 @@ if sys.argv[1:] == ['--app-grid']:
     shell = Gio.Settings.new('org.gnome.shell')
     enabled = shell.get_strv('enabled-extensions')
     uuid = 'grid@androix.local'
-    if uuid not in enabled and uuid not in shell.get_strv('disabled-extensions'):
-        shell.set_strv('enabled-extensions', enabled + [uuid])
-        # Do not enable unrelated extensions a user had switched off.
-        if not enabled and shell.get_user_value('disable-user-extensions') is None:
+    if uuid not in shell.get_strv('disabled-extensions'):
+        if uuid not in enabled:
+            shell.set_strv('enabled-extensions', enabled + [uuid])
+        # Only repair the master switch if no other extension would be
+        # activated. Honor an explicit per-extension opt-out.
+        if shell.get_boolean('disable-user-extensions') and not set(enabled) - {uuid}:
             shell.set_boolean('disable-user-extensions', False)
         Gio.Settings.sync()
     sys.exit(0)

@@ -5,30 +5,41 @@ const St = imports.gi.St;
 
 class PhoneGrid {
     enable() {
-        this.grid = Main.overview._overview.controls.appDisplay._grid;
-        this.previousSize = this.grid.layout_manager.fixed_icon_size;
-        this.previousModes = this.grid._gridModes;
-        this.context = St.ThemeContext.get_for_stage(global.stage);
-        this.scaleChanged = this.context.connect('notify::scale-factor', () => this.update());
-        this.monitorsChanged = Main.layoutManager.connect('monitors-changed', () => this.update());
-        this.focusChanged = global.display.connect('notify::focus-window', () => this.syncInput());
-        this.syncInput();
-        this.update();
         // On GNOME 43 a touchscreen can activate the OSK even when the
         // accessibility switch is off. Let that switch be the sole authority.
         const keyboard = Main.keyboard;
+        this.steam = false;
+        this.focusChanged = global.display.connect('notify::focus-window', () => this.syncInput());
+        this.syncInput();
         if (keyboard && keyboard._lastDeviceIsTouchscreen && keyboard._syncEnabled) {
             this.touchDetector = keyboard._lastDeviceIsTouchscreen;
             this.manualOnly = () => false;
             keyboard._lastDeviceIsTouchscreen = this.manualOnly;
             keyboard._syncEnabled();
         }
+        // Steam's Chromium fields request an OSK as soon as they get focus,
+        // including when accessibility typing is enabled for other apps.
+        if (keyboard) {
+            this.keyboardChanged = keyboard.connect('visibility-changed', () => {
+                if (this.steam && keyboard.visible)
+                    keyboard.close();
+            });
+        }
+        this.grid = Main.overview._overview.controls.appDisplay._grid;
+        this.previousSize = this.grid.layout_manager.fixed_icon_size;
+        this.previousModes = this.grid._gridModes;
+        this.context = St.ThemeContext.get_for_stage(global.stage);
+        this.scaleChanged = this.context.connect('notify::scale-factor', () => this.update());
+        this.monitorsChanged = Main.layoutManager.connect('monitors-changed', () => this.update());
+        this.update();
     }
 
     syncInput() {
         const win = global.display.focus_window;
         const steam = !!win && [win.get_wm_class(), win.get_wm_class_instance()]
-            .some(name => /^(steam|steamwebhelper|steamwebhelper\.exe)$/i.test(name || ''));
+            .some(name => /^steam(?:webhelper)?(?:\.exe)?$/i.test(name || ''));
+        if (steam && Main.keyboard)
+            Main.keyboard.close();
         if (this.steam !== steam)
             print(steam ? 'ANDROIX_POINTER=mouse' : 'ANDROIX_POINTER=default');
         this.steam = steam;
@@ -59,6 +70,10 @@ class PhoneGrid {
         // GNOME 43 caches the last allocation. A changed row count or
         // fixed-icon-size alone does not invalidate previously created icons.
         const layout = this.grid.layout_manager;
+        // Changing the mode after GNOME populated the drawer doesn't move
+        // existing icons. Repack overflow before the next allocation.
+        if (modes.length === 1 && layout.nPages > 0)
+            layout._updatePages();
         if (layout._pageWidth > 0 && layout._pageHeight > 0) {
             const width = layout._pageWidth;
             layout._pageWidth = 0;
@@ -69,6 +84,8 @@ class PhoneGrid {
 
     disable() {
         global.display.disconnect(this.focusChanged);
+        if (this.keyboardChanged)
+            Main.keyboard.disconnect(this.keyboardChanged);
         print('ANDROIX_POINTER=default');
         if (this.touchDetector && Main.keyboard._lastDeviceIsTouchscreen === this.manualOnly) {
             Main.keyboard._lastDeviceIsTouchscreen = this.touchDetector;

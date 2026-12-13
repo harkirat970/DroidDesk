@@ -26,16 +26,24 @@ if [ "${1:-}" = --check ]; then
     exit 0
 fi
 if [ -x "$lib/steam" ]; then
-    if [ "$(id -u)" != 0 ] && [ "${ANDROIX_PROOT:-0}" != 1 ]; then
-        /usr/bin/python3 -I /usr/local/lib/drioddesk/proton.py --register "$base" ||
-            echo 'Could not register DroidDesk Proton.' >&2
-    fi
     # Steam's SDL3 web helper can crash in Mesa GLX on the embedded X server.
     # Limit these overrides to this client, leaving the desktop on Turnip.
     export SDL_VIDEO_FORCE_EGL=1 SDL_VIDEO_X11_FORCE_EGL=1
     export SDL_RENDER_DRIVER=software SDL_FRAMEBUFFER_ACCELERATION=0
     cd "$lib"
-    exec "$lib/steam" -cef-disable-gpu "$@"
+    client=("$lib/steam")
+    if [ "$(id -u)" != 0 ] && [ "${ANDROIX_PROOT:-0}" != 1 ]; then
+        client=(/usr/bin/python3 -I /usr/local/lib/drioddesk/proton.py --client "$base")
+    fi
+    # Valve returns 42 after installing an update. Retry the fresh binary,
+    # but never leave a broken update restarting forever.
+    for attempt in 1 2 3; do
+        status=0
+        "${client[@]}" -cef-disable-gpu "$@" || status=$?
+        [ "$status" = 42 ] || exit "$status"
+    done
+    echo 'Steam requested repeated updates. Check logs/bootstrap_log.txt.' >&2
+    exit 42
 fi
 if command -v steam >/dev/null; then exec steam "$@"; fi
 if [ -x "$base/steam.sh" ]; then exec "$base/steam.sh" "$@"; fi

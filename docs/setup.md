@@ -63,7 +63,7 @@ Desktop sound sends PulseAudio stereo PCM through a private FIFO to Android Audi
 
 ### Display and input
 
-On Debian 12 the DroidDesk app grid extension uses fewer rows and larger icons in GNOME 43. Disable it with `gnome-extensions disable grid@androix.local` to restore the stock layout.
+On Debian 12 the DroidDesk GNOME 43 extension manages the app grid and Steam touch input. If icons shrink and the keyboard opens when Steam starts, check that `gnome-extensions info grid@androix.local` shows `ENABLED`. The next desktop start repairs the master switch when only DroidDesk is enabled. If you use other extensions, turn on Extensions in GNOME and enable the DroidDesk app grid. An explicit per-extension opt-out is preserved.
 
 **Settings → Media & game libraries** installs or repairs the FFmpeg, GStreamer, X11, sound and Steam client dependencies. When armhf is enabled, the installer adds the corresponding 32-bit runtime libraries. This does not install Steam, a game translation layer or a different kernel. If ARM64 Steam is already installed, `androix-steam --check` prepares session-local links for bundled FFmpeg libraries whose internal names match, and `androix-steam` starts the existing client. System FFmpeg libraries stay unchanged.
 
