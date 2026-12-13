@@ -12,11 +12,15 @@ object ProotRuntime {
         File(rootfs, "tmp").mkdirs(); File(rootfs, "run/androix").mkdirs()
         val displayBind = if (action == "desktop") {
             File(rootfs, "tmp/.X11-unix").mkdirs()
-            listOf("-b", "${X11Runtime.socketDirectory(context).path}:/tmp/.X11-unix")
+            val run = ProotSession.prepareRun(context.cacheDir)
+            val bus = ProotSession.prepareBus(rootfs, run)
+            listOf("-b", "${run.path}:/run", "-b", "${bus.path}:/usr/share/dbus-1/system.conf",
+                "-b", "${X11Runtime.socketDirectory(context).path}:/tmp/.X11-unix")
         } else emptyList()
         return ProcessBuilder(listOf(binary.path, "--kill-on-exit", "--link2symlink", "-0", "-r", rootfs.path,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/proc/self/fd:/dev/fd",
-            "-b", "${File(rootfs, "tmp").path}:/dev/shm", "-b", "${control.path}:/run/androix") + displayBind + listOf(
+            "-b", "${File(rootfs, "tmp").path}:/dev/shm") + displayBind + listOf(
+            "-b", "${control.path}:/run/androix",
             "-w", "/root", "/usr/bin/env", "-i", "HOME=/root", "USER=root", "LOGNAME=root",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8", "TERM=dumb", "ANDROIX_PROOT=1",
             "/bin/bash", "/run/androix/proot-session.sh", action)).apply {

@@ -13,6 +13,7 @@ data class RuntimeState(
     val username: String? = null, val renderer: String = "Not tested", val gpuInstalled: Boolean = false,
     val sessionResolution: String = "1280x720",
     val shellReady: Boolean = false, val steamStatus: String = "", val steamFocus: Boolean = false,
+    val removing: Boolean = false, val removable: Boolean = false,
 )
 
 object RuntimeStore {
@@ -21,9 +22,12 @@ object RuntimeStore {
     val state = mutable.asStateFlow()
     fun mode(context: Context) = context.getSharedPreferences("androix", Context.MODE_PRIVATE).getString("runtime", "ROOTED")!!
     fun directory(context: Context) = File(context.noBackupFilesDir, if (mode(context) == "PROOT") "debian-proot" else "debian").apply { mkdirs() }
+    fun hasInstallation(dir: File) = listOf("installed", "extracted", "rootfs", "extracting", "debian.tar.gz.part")
+        .any { File(dir, it).exists() }
     fun refresh(context: Context) {
         val dir = directory(context)
         mutable.update { it.copy(installed = File(dir, "installed").exists(),
+            removable = hasInstallation(dir),
             username = File(dir, "rootfs/etc/androix-user").takeIf(File::isFile)?.readText()?.trim(),
             gpuInstalled = File(dir, "rootfs/opt/androix-gpu/turnip-v1").isFile) }
     }

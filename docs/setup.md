@@ -22,7 +22,11 @@ Setup installs the desktop session, app grid, Debian shell, codecs and launchers
 6. Use the fullscreen icon in Desktop to hide the dock and system bars. Swipe down from the top to reach the notification's **Exit fullscreen** button, or use Android Back. Allow notifications for the notification shortcut. Fullscreen does not stop the desktop.
 7. Stop the session from the app or its notification. An interrupted package installation can be retried from Home. App updates refresh launcher scripts when a session starts; existing installations do not need to be erased.
 
-The installer does not replace Android. Debian lives under app-private `noBackupFilesDir/debian`. Uninstalling DroidDesk deletes this workspace. Settings → Debian account can change the Debian password while the desktop is stopped.
+The installer does not replace Android. Chroot and Droidspaces share the app-private `debian` folder. PRoot uses `debian-proot`. Uninstalling DroidDesk removes both. Settings → Debian account can change the Debian password while the desktop is stopped.
+
+On Android 12 and newer, PRoot shows a reminder about Android’s child process limit. If GNOME closes unexpectedly, open **Settings → PRoot process limits → Open Developer options** and turn on **Disable child process restrictions** if your phone offers it. This optional setting affects all apps and may increase battery use. DroidDesk never changes it automatically. Choose **Continue** to keep your current settings.
+
+To start over, back up your Debian files, stop the session and check **Settings → Runtime**. Choose **Settings → Delete installation** and read the confirmation. This permanently removes the selected installation, including its apps and home folders. Removing chroot also removes the shared Droidspaces installation. The other workspace and imported VM disk stay on the phone.
 
 ## Session settings
 

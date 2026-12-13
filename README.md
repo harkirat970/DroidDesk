@@ -16,6 +16,8 @@ I recommend **chroot** if your phone is rooted. Otherwise, try **PRoot**. Give i
 
 Swipe up with three fingers for Activities. Swipe sideways with three fingers to switch workspaces. The **Shell** tab opens Debian directly.
 
+If GNOME closes on its own in PRoot, open **Settings → PRoot process limits**. Some phones limit how many processes can run at once.
+
 ## Using the desktop
 
 - **Apps** — Open Software from the dock or install packages with `sudo apt install`. In the app drawer, swipe sideways or press Page Down to see the next page.

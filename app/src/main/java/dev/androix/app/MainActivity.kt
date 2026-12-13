@@ -143,6 +143,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var rateSheet by rememberSaveable { mutableStateOf(false) }
     var gpuSheet by rememberSaveable { mutableStateOf(false) }
     var runtimeSheet by rememberSaveable { mutableStateOf(false) }
+    var deleteMode by remember { mutableStateOf<String?>(null) }
     var containerSupport by remember { mutableStateOf<ContainerSupport?>(null) }
     var containerMemory by remember { mutableIntStateOf(prefs.getInt("containerMemory", 0)) }
     var mirrorSheet by rememberSaveable { mutableStateOf(false) }
@@ -150,6 +151,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var notificationInfo by remember { mutableStateOf<String?>(null) }
     val runtime by RuntimeStore.state.collectAsStateWithLifecycle()
     LaunchedEffect(runtime.installed, runtime.busy, runtime.username) {
+        if (!runtime.busy) unlockKeyring = KeyringVault.saved(context)
         if (runtime.installed && !runtime.busy && runtime.username == null && runtime.error == null) accountSheet = true
     }
     val scope = rememberCoroutineScope()
@@ -166,7 +168,8 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         notificationInfo = if (allowed) "Notifications enabled" else "Notifications denied. Progress is still available in DroidDesk."
         pending.value?.invoke(); pending.value = null
     }
-    val launch: (String, String) -> Unit = { action, password ->
+    var processHelp by rememberSaveable { mutableStateOf<String?>(null) }
+    val launchNow: (String, String) -> Unit = { action, password ->
         val start: () -> Unit = {
             if (action == DebianService.START && runtime.username == null) accountSheet = true
             else runCatching { DebianService.launch(context, action, password, resolution) }
@@ -175,6 +178,13 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             pending.value = start; permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else start()
+    }
+    val launch: (String, String) -> Unit = { action, password ->
+        if (Build.VERSION.SDK_INT >= 31 && runtimeMode == "PROOT" &&
+            (action == DebianService.INSTALL || action == DebianService.START) &&
+            !prefs.getBoolean("prootProcessTipSeen", false)) {
+            processHelp = action
+        } else launchNow(action, password)
     }
     val scan: () -> Unit = {
         scope.launch {
@@ -305,6 +315,11 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                     SettingsRow(Icons.Rounded.Layers, "Runtime", when (runtimeMode) { "PROOT" -> "PRoot · no root"; "DROIDSPACES" -> "Droidspaces · optional"; else -> "Chroot · root required" }) {
                                         if (!runtime.busy) runtimeSheet = true
                                     }
+                                    if (runtimeMode == "PROOT" && Build.VERSION.SDK_INT >= 31) {
+                                        SettingsRow(Icons.Rounded.Info, "PRoot process limits", "Android Developer options") {
+                                            processHelp = "help"
+                                        }
+                                    }
                                     SettingsRow(Icons.Rounded.Palette, "Appearance", if (glass) "Liquid Black" else "Material You") { page = Page.APPEARANCE }
                                 }
                                 Label("WORKSPACE")
@@ -366,6 +381,14 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                     SettingsRow(Icons.Rounded.Security, "App permissions", "Managed by Android") {
                                         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                                     }
+                                    if (runtime.removable || runtime.removing) {
+                                        SettingsRow(Icons.Rounded.DeleteOutline, "Delete installation", when {
+                                            runtime.removing -> "Deleting installation…"
+                                            runtime.busy -> "Stop Debian first"
+                                            runtimeMode == "PROOT" -> "PRoot · apps and files"
+                                            else -> "Chroot and Droidspaces · shared apps and files"
+                                        }, enabled = !runtime.busy) { deleteMode = runtimeMode }
+                                    }
                                 }
                                 notificationInfo?.let { Caption(it) }
                                 Label("ABOUT")
@@ -426,7 +449,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                     SelectionContainer { Text(output.ifBlank { "No session yet. Install Debian from Home to begin." }, fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 19.sp) }
                                 }
                                 PrimaryButton("Share log", Icons.Rounded.Share) { share(context, "DroidDesk log", output) }
-                                if (runtime.busy) OutlinedButton(onClick = { DebianService.launch(context, DebianService.STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Stop operation") }
+                                if (runtime.busy && !runtime.removing) OutlinedButton(onClick = { DebianService.launch(context, DebianService.STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Stop operation") }
                             }
                             Page.SHELL -> Unit
                             Page.VM -> VmSettings(runtime.busy) { launch(DebianService.VM, it) }
@@ -489,6 +512,55 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             prefs.getString("setupUser", "desktop")!!) { username, password ->
             accountSheet = false
             DebianService.launch(context, DebianService.ACCOUNT, password, resolution, username)
+        }
+        processHelp?.let { action ->
+            val helpOnly = action == "help"
+            var unavailable by remember { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { processHelp = null },
+                title = { Text("Keep PRoot running") },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Android can close GNOME when too many processes run. In Developer options, turn on “Disable child process restrictions” if available.")
+                    Caption("Optional. This affects all apps and may increase battery use. You can continue without changing it.")
+                    OutlinedButton(onClick = {
+                        unavailable = runCatching {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                        }.isFailure
+                    }) { Text("Open Developer options") }
+                    if (unavailable) Caption("Open Android Settings and search for Developer options. Some phones hide this setting.")
+                } },
+                dismissButton = { if (!helpOnly) TextButton(onClick = { processHelp = null }) { Text("Cancel") } },
+                confirmButton = {
+                    TextButton(enabled = helpOnly || (!runtime.busy && runtimeMode == "PROOT"), onClick = {
+                        processHelp = null
+                        if (!helpOnly) {
+                            prefs.edit().putBoolean("prootProcessTipSeen", true).apply()
+                            launchNow(action, "")
+                        }
+                    }) { Text(if (helpOnly) "Close" else "Continue") }
+                }
+            )
+        }
+        deleteMode?.let { mode ->
+            val proot = mode == "PROOT"
+            AlertDialog(
+                onDismissRequest = { deleteMode = null },
+                title = { Text(if (proot) "Delete PRoot installation?" else "Delete shared Debian installation?") },
+                text = { Text(
+                    (if (proot) "This permanently deletes your PRoot account, apps and files. The rooted installation stays."
+                     else "Chroot and Droidspaces share this installation. Both will lose the Debian account, apps, files and saved keyring password. PRoot stays.") +
+                        "\n\nYour VM disk and Android files are kept. This cannot be undone."
+                ) },
+                dismissButton = { TextButton(onClick = { deleteMode = null }) { Text("Cancel") } },
+                confirmButton = {
+                    TextButton(enabled = !runtime.busy && runtime.removable && mode == runtimeMode, onClick = {
+                        deleteMode = null
+                        page = Page.HOME
+                        context.startForegroundService(Intent(context, DebianService::class.java)
+                            .setAction(DebianService.REMOVE).putExtra("confirmedMode", mode))
+                    }) { Text("Delete installation", color = MaterialTheme.colorScheme.error) }
+                }
+            )
         }
         if (runtimeSheet) AlertDialog(onDismissRequest = { runtimeSheet = false }, title = { Text("Runtime") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -661,7 +733,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         }
         state.progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-        Row { TextButton(onClick = onLogs) { Text("View log") }; Spacer(Modifier.weight(1f)); if (state.busy) TextButton(onClick = onStop) { Text("Stop") } }
+        Row { TextButton(onClick = onLogs) { Text("View log") }; Spacer(Modifier.weight(1f)); if (state.busy && !state.removing) TextButton(onClick = onStop) { Text("Stop") } }
     }
 }
 
@@ -718,8 +790,8 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
     }
 }
-@Composable private fun SettingsRow(icon: ImageVector?, title: String, subtitle: String, logo: Int? = null, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable private fun SettingsRow(icon: ImageVector?, title: String, subtitle: String, logo: Int? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (logo != null) Image(androidx.compose.ui.res.painterResource(logo), null, Modifier.size(34.dp))
         else if (icon != null) SettingIcon(icon)
         Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(title, fontSize = 15.sp); Caption(subtitle) }

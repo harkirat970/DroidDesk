@@ -28,7 +28,17 @@ for attempt in $(seq 1 90); do
             exit 1
         fi
         touch "$XDG_RUNTIME_DIR/androix-gnome-ready"
-        SHELL_PID=$(pgrep -u "$(id -u)" -x gnome-shell | head -1)
+        if [ "${ANDROIX_PROOT:-0}" = 1 ]; then
+            # PRoot reports uid 0 to id, but /proc lists Android's app UID.
+            # Ask this session's bus for the owner of the responding Shell.
+            SHELL_PID=$(gdbus call --session --timeout 3 --dest org.freedesktop.DBus \
+                --object-path /org/freedesktop/DBus \
+                --method org.freedesktop.DBus.GetConnectionUnixProcessID org.gnome.Shell |
+                sed -nE 's/^\(uint32 ([0-9]+),\)$/\1/p')
+            [[ "$SHELL_PID" =~ ^[1-9][0-9]*$ ]] || { echo 'Could not identify PRoot GNOME Shell.'; exit 1; }
+        else
+            SHELL_PID=$(pgrep -u "$(id -u)" -x gnome-shell | head -1)
+        fi
         break
     fi
     sleep 1

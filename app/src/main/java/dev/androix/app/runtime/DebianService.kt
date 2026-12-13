@@ -35,6 +35,7 @@ class DebianService : Service() {
     private var container = false
     private var audio: AudioBridge? = null
     private var pidNamespace = true
+    private var removing = false
 
     override fun onBind(intent: Intent?) = null
     override fun onCreate() {
@@ -51,7 +52,13 @@ class DebianService : Service() {
         val action = intent?.action ?: return START_NOT_STICKY
         if (action == STOP) { requestStop(); if (job?.isActive != true) stopSelf(); return START_NOT_STICKY }
         if (job?.isActive == true) return START_NOT_STICKY
-        if (action !in listOf(INSTALL, START, SHELL, VM, ACCOUNT, MEDIA, GPU, ARM32, DRIVER_IMPORT, DRIVER_RESTORE)) { stopSelf(); return START_NOT_STICKY }
+        if (action !in listOf(INSTALL, START, SHELL, VM, ACCOUNT, MEDIA, GPU, ARM32, DRIVER_IMPORT, DRIVER_RESTORE, REMOVE)) { stopSelf(); return START_NOT_STICKY }
+        removing = action == REMOVE
+        if (removing && (intent.getStringExtra("confirmedMode") != RuntimeStore.mode(this) ||
+                directory != RuntimeStore.directory(this) || RuntimeStore.state.value.busy)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (action == VM) { proot = false; container = false; directory = File(noBackupFilesDir, "debian"); control = File(directory, "control").apply { mkdirs() } }
         val password = intent.getStringExtra("password").orEmpty()
         val username = intent.getStringExtra("username").orEmpty()
@@ -66,22 +73,33 @@ class DebianService : Service() {
             "${size.width}x${size.height}"
         } else requestedResolution
         cancelled.set(false)
-        File(control, "stop").delete()
+        if (!removing) File(control, "stop").delete()
         RuntimeStore.refresh(this)
-        RuntimeStore.change { it.copy(busy = true, error = null, log = "", nativeDisplay = action != VM, stage = if (proot) "Starting PRoot" else "Requesting root access", progress = null) }
+        val stage = when {
+            removing -> "Deleting installation…"
+            proot -> "Starting PRoot"
+            else -> "Requesting root access"
+        }
+        RuntimeStore.change { it.copy(busy = true, removing = removing, error = null, log = "", nativeDisplay = action != VM, stage = stage, progress = null) }
         RuntimeStore.change { it.copy(sessionResolution = resolution) }
         val notification = notification(when (action) {
             INSTALL -> "Installing Debian + GNOME"
+            REMOVE -> stage
             SHELL -> "Debian shell"
             else -> "Debian workspace"
         })
         if (Build.VERSION.SDK_INT >= 34) startForeground(7, notification,
             if (action == INSTALL) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(7, notification)
-        if (action in listOf(INSTALL, MEDIA, GPU, ARM32, ACCOUNT)) wake = (getSystemService(POWER_SERVICE) as PowerManager)
+        if (action in listOf(INSTALL, MEDIA, GPU, ARM32, ACCOUNT, REMOVE)) wake = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DroidDesk:Debian").apply { acquire(6 * 60 * 60 * 1000L) }
         job = scope.launch {
             try {
+                if (removing) {
+                    deleteInstallation()
+                    RuntimeStore.change { RuntimeState(busy = true, removing = true, stage = "Installation deleted") }
+                    return@launch
+                }
                 if (!proot) {
                     val identity = ShellRunner.run("id -u", filesDir, root = true)
                     check(RootIdentity.granted(identity)) { "Root was not granted. Allow DroidDesk in your root manager, or choose PRoot in Settings. ${identity.output.take(300)}" }
@@ -160,9 +178,12 @@ class DebianService : Service() {
             } finally {
                 withContext(NonCancellable) { audio?.stop(); audio = null }
                 X11Runtime.stop(this@DebianService)
-                File(control, "password").delete()
-                File(control, "xauthority").delete()
-                File(directory, "last.log").writeText(RuntimeStore.state.value.log)
+                if (!removing) {
+                    File(control, "password").delete()
+                    File(control, "xauthority").delete()
+                    File(directory, "last.log").writeText(RuntimeStore.state.value.log)
+                }
+                if (removing || action == INSTALL) RuntimeStore.refresh(this@DebianService)
                 wake?.let { if (it.isHeld) it.release() }; wake = null
                 // Publish idle on the service thread after cleanup. A new action
                 // must not observe idle while the previous job still rejects it.
@@ -170,11 +191,30 @@ class DebianService : Service() {
                     job = null
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf(startId)
-                    RuntimeStore.change { it.copy(busy = false, desktop = false, shellReady = false, steamFocus = false, progress = null) }
+                    RuntimeStore.change { it.copy(busy = false, removing = false, desktop = false, shellReady = false, steamFocus = false, progress = null) }
                 }
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun deleteInstallation() {
+        val name = if (proot) "debian-proot" else "debian"
+        check(directory == File(noBackupFilesDir, name) && directory.absoluteFile == directory.canonicalFile &&
+            RuntimeStore.hasInstallation(directory)) { "Check the selected installation and retry." }
+        val args = listOf("/system/bin/sh", "-s", "--", directory.path, name)
+        val command = if (proot) args + File(applicationInfo.nativeLibraryDir, "libproot.so").path
+            else listOf("su", "-c", args.joinToString(" ") { shellQuote(it) })
+        val script = assets.open("runtime/delete-installation.sh").bufferedReader().use { it.readText() }
+        val process = ProcessBuilder(command).redirectErrorStream(true).start()
+        process.outputStream.bufferedWriter().use { it.write(script.replace("\r\n", "\n")) }
+        val output = process.inputStream.bufferedReader().useLines { lines ->
+            lines.fold("") { tail, line -> (tail + line + "\n").takeLast(500) }
+        }
+        check(process.waitFor() == 0 && !RuntimeStore.hasInstallation(directory)) {
+            output.trim().ifEmpty { "Deletion incomplete. Check permissions and retry." }
+        }
+        if (proot) ProotSession.clearRun(cacheDir) else KeyringVault.forget(this)
     }
 
     private suspend fun prepareControl(resolution: String) {
@@ -418,6 +458,10 @@ class DebianService : Service() {
             }
             runCatching { result.get(3, TimeUnit.SECONDS) }
             check(!cancelled.get()) { "Stopped" }
+            if (proot && Build.VERSION.SDK_INT >= 31 && !process.isAlive && process.exitValue() == 137) {
+                getSharedPreferences("androix", MODE_PRIVATE).edit().remove("prootProcessTipSeen").apply()
+                error("PRoot was stopped (exit 137). Android process limits or low memory can cause this. See Settings → PRoot process limits.")
+            }
             check(!process.isAlive && process.exitValue() == 0 && completed.get()) {
                 "Debian session failed. Check the live log for root, namespace, SELinux, package or GNOME errors. Android security policy was not changed."
             }
@@ -431,6 +475,7 @@ class DebianService : Service() {
     }
 
     private fun requestStop() {
+        if (removing) return
         cancelled.set(true)
         if (RuntimeStore.state.value.busy) RuntimeStore.change { it.copy(desktop = false, stage = "Stopping…", progress = null) }
         if (::control.isInitialized) File(control, "stop").writeText("stop")
@@ -444,11 +489,16 @@ class DebianService : Service() {
         val exitFullscreen = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).setAction(MainActivity.EXIT_FULLSCREEN).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, "debian").setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("DroidDesk").setContentText(text).setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Exit fullscreen", exitFullscreen).build())
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build()).build()
+            .apply {
+                if (!removing) {
+                    addAction(Notification.Action.Builder(null, "Exit fullscreen", exitFullscreen).build())
+                    addAction(Notification.Action.Builder(null, "Stop", stop).build())
+                }
+            }.build()
     }
     companion object {
         const val INSTALL = "dev.androix.INSTALL"
+        const val REMOVE = "dev.androix.REMOVE"
         const val START = "dev.androix.START"
         const val SHELL = "dev.androix.SHELL"
         const val STOP = "dev.androix.STOP"

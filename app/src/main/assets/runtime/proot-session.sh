@@ -3,6 +3,23 @@ set -eu
 umask 022
 ACTION=$1
 case "$ACTION" in configure|apps|media|account|gpu|driver-import|arm32|desktop|shell) ;; *) exit 2;; esac
+if [ "$ACTION" = desktop ]; then
+    # The desktop gets its own /run, including the nested control binding.
+    if [ -e /run/systemd/seats ]; then
+        echo 'PRoot could not isolate the desktop runtime directory.'
+        exit 76
+    fi
+    mkdir -p /run/lock /run/log /run/proot-services
+    for service in /usr/share/dbus-1/system-services/*.service; do
+        [ -f "$service" ] || continue
+        case "${service##*/}" in
+            org.freedesktop.Accounts.service|org.freedesktop.ColorManager.service|org.freedesktop.PolicyKit1.service|org.freedesktop.UDisks2.service|org.freedesktop.UPower.service) continue ;;
+        esac
+        grep -q '^Exec=/bin/false' "$service" && continue
+        ln -s "$service" /run/proot-services/
+    done
+    ln -s /dev/shm /run/shm
+fi
 # A guest supervisor keeps PRoot alive until all work is finished.
 /bin/bash /run/androix/network.sh
 exec 3<&0
