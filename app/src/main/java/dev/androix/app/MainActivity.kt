@@ -146,6 +146,20 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var deleteMode by remember { mutableStateOf<String?>(null) }
     var containerSupport by remember { mutableStateOf<ContainerSupport?>(null) }
     var containerMemory by remember { mutableIntStateOf(prefs.getInt("containerMemory", 0)) }
+    var containerCpu by remember { mutableIntStateOf(prefs.getInt("containerCpu", 0)) }
+    var containerGpu by remember { mutableStateOf(prefs.getBoolean("containerGpu", true)) }
+    var containerFiles by remember { mutableStateOf(prefs.getBoolean("containerFiles", false)) }
+    var containerOptions by rememberSaveable { mutableStateOf(false) }
+    var probing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun checkContainer() {
+        if (probing) return
+        probing = true
+        scope.launch {
+            try { containerSupport = DroidspacesRuntime.probe(context) }
+            finally { probing = false }
+        }
+    }
     var mirrorSheet by rememberSaveable { mutableStateOf(false) }
     var mirrorError by remember { mutableStateOf<String?>(null) }
     var notificationInfo by remember { mutableStateOf<String?>(null) }
@@ -154,15 +168,15 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         if (!runtime.busy) unlockKeyring = KeyringVault.saved(context)
         if (runtime.installed && !runtime.busy && runtime.username == null && runtime.error == null) accountSheet = true
     }
-    val scope = rememberCoroutineScope()
     val shell = remember(runtime.shellReady) {
         if (runtime.shellReady) ShellSession(RuntimeStore.directory(context).resolve("control")) else null
     }
     DisposableEffect(shell) { onDispose { shell?.close() } }
     var runtimeMode by remember { mutableStateOf(RuntimeStore.mode(context)) }
-    var performance by remember { mutableStateOf(prefs.getBoolean("performance", false)) }
+    val performanceKey = if (runtimeMode == "DROIDSPACES") "containerPerformance" else "performance"
+    var performance by remember(performanceKey) { mutableStateOf(prefs.getBoolean(performanceKey, false)) }
     var devicesSheet by rememberSaveable { mutableStateOf(false) }
-    val activeRate = if (performance && runtimeMode == "ROOTED") rates.maxOrNull() ?: refresh else refresh
+    val activeRate = if (performance && runtimeMode != "PROOT") rates.maxOrNull() ?: refresh else refresh
     val pending = remember { mutableStateOf<(() -> Unit)?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         notificationInfo = if (allowed) "Notifications enabled" else "Notifications denied. Progress is still available in DroidDesk."
@@ -324,11 +338,19 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                 }
                                 Label("WORKSPACE")
                                 SettingsGroup {
-                                    if (runtimeMode == "ROOTED") {
+                                    if (runtimeMode == "DROIDSPACES") {
+                                        SettingsRow(Icons.Rounded.Layers, "Droidspaces options", "Graphics, resource limits and startup") {
+                                            containerOptions = true
+                                            if (containerSupport == null) checkContainer()
+                                        }
+                                    }
+                                    if (runtimeMode != "PROOT") {
                                         SettingsSwitch(Icons.Rounded.Speed, "High performance", "Boost desktop priority and refresh rate · uses more battery", performance) {
                                             performance = it
-                                            prefs.edit().putBoolean("performance", it).apply()
+                                            prefs.edit().putBoolean(performanceKey, it).apply()
                                         }
+                                    }
+                                    if (runtimeMode == "ROOTED") {
                                         SettingsRow(Icons.Rounded.Usb, "Controllers & USB", "Bluetooth gamepads and USB accessories") { devicesSheet = true }
                                     }
                                     SettingsRow(Icons.Rounded.Cast, "Mirror desktop", "Wireless TV · Miracast") { mirrorError = null; mirrorSheet = true }
@@ -563,7 +585,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             )
         }
         if (runtimeSheet) AlertDialog(onDismissRequest = { runtimeSheet = false }, title = { Text("Runtime") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((mode, title) in listOf("ROOTED" to "Chroot · root", "PROOT" to "PRoot · no root", "DROIDSPACES" to "Droidspaces · container")) {
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !runtime.busy && (mode != "DROIDSPACES" || containerSupport?.available == true), onClick = {
                         runtimeMode = mode; prefs.edit().putString("runtime", mode).apply()
@@ -571,17 +593,39 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                     }) { Text(title + if (runtimeMode == mode) " ✓" else "") }
                 }
                 Caption("Droidspaces is optional and uses your rooted Debian workspace. PRoot has a separate installation.")
-                TextButton(onClick = { scope.launch { containerSupport = DroidspacesRuntime.probe(context) } }) { Text("Check Droidspaces support") }
+                TextButton(enabled = !probing, onClick = { checkContainer() }) { Text(if (probing) "Checking…" else "Check Droidspaces support") }
                 containerSupport?.let { Caption(it.detail) }
-                if (containerSupport?.memoryLimit == true) {
-                    TextButton(onClick = {
-                        val values = listOf(0, 2, 4, 6, 8)
-                        containerMemory = values[(values.indexOf(containerMemory) + 1) % values.size]
-                        prefs.edit().putInt("containerMemory", containerMemory).apply()
-                    }) { Text("Container memory: " + if (containerMemory == 0) "No limit" else "$containerMemory GiB") }
-                }
+                TextButton(onClick = { openLink(DroidspacesRuntime.KERNEL_GUIDE) }) { Text("Custom kernel guide ↗") }
             }
         }, confirmButton = { TextButton(onClick = { runtimeSheet = false }) { Text("Close") } })
+        if (containerOptions) AlertDialog(onDismissRequest = { containerOptions = false },
+            title = { Text("Droidspaces") }, text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Caption("Changes apply at the next desktop start.")
+                    SettingsSwitch(Icons.Rounded.Memory, "GPU acceleration", "Use software if the GPU test fails", containerGpu) {
+                        containerGpu = it
+                        prefs.edit().putBoolean("containerGpu", it).apply()
+                    }
+                    SettingsSwitch(Icons.Rounded.Folder, "Open Files", "Show the home folder at startup", containerFiles) {
+                        containerFiles = it
+                        prefs.edit().putBoolean("containerFiles", it).apply()
+                    }
+                    if (containerSupport?.memoryLimit == true) {
+                        ContainerLimit("Memory limit", listOf(0, 2, 4, 6, 8), containerMemory, "GiB") {
+                            containerMemory = it
+                            prefs.edit().putInt("containerMemory", it).apply()
+                        }
+                    }
+                    if (containerSupport?.cpuLimit == true) {
+                        ContainerLimit("CPU quota", listOf(0, 1, 2, 4, 6), containerCpu, "CPU") {
+                            containerCpu = it
+                            prefs.edit().putInt("containerCpu", it).apply()
+                        }
+                    }
+                    Caption(if (probing) "Checking…" else containerSupport?.detail.orEmpty())
+                    TextButton(onClick = { openLink(DroidspacesRuntime.KERNEL_GUIDE) }) { Text("Custom kernel guide ↗") }
+                }
+            }, confirmButton = { TextButton(onClick = { containerOptions = false }) { Text("Done") } })
         if (devicesSheet) DevicesDialog { devicesSheet = false }
         if (steamSheet) AlertDialog(onDismissRequest = { steamSheet = false },
             title = { Text("Install Steam ARM64?") },
@@ -790,6 +834,19 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
     }
 }
+@Composable private fun ContainerLimit(title: String, choices: List<Int>, value: Int, unit: String, select: (Int) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    fun label(n: Int) = if (n == 0) "No limit" else "$n $unit"
+    Box {
+        SettingsRow(null, title, label(value)) { expanded = true }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            choices.forEach { n ->
+                DropdownMenuItem(text = { Text(label(n)) }, onClick = { select(n); expanded = false })
+            }
+        }
+    }
+}
+
 @Composable private fun SettingsRow(icon: ImageVector?, title: String, subtitle: String, logo: Int? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (logo != null) Image(androidx.compose.ui.res.painterResource(logo), null, Modifier.size(34.dp))

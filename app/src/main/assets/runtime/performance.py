@@ -1,4 +1,4 @@
-"""Apply a modest CPU scheduling preference only to this chroot's UI threads."""
+"""Prioritize selected UI threads in this Debian mount namespace only."""
 import os
 from pathlib import Path
 import time
@@ -7,7 +7,7 @@ config = Path('/run/androix/devices')
 namespace = os.stat('/proc/self/ns/mnt').st_ino
 targets = {'gnome-shell', 'Xwayland', 'firefox-esr', 'RDD Process', 'Web Content',
            'Isolated Web Co', 'code', 'steamwebhelper', 'vlc', 'mpv', 'chrome',
-           'chromium', 'prismlauncher', 'pulseaudio'}
+           'chromium', 'prismlauncher', 'pulseaudio', 'telegram-deskto'}
 adjusted = {}
 active = False
 while config.is_file() and not Path('/run/androix/stop').exists():
@@ -43,6 +43,6 @@ while config.is_file() and not Path('/run/androix/stop').exists():
                 continue
         adjusted = seen
     if (enabled and (active is False or (adjusted and active == 'waiting'))) or (not enabled and active):
-        print('Chroot performance: ' + (str(len(adjusted)) + ' UI threads prioritized' if enabled else 'normal'), flush=True)
+        print('Desktop performance: ' + (str(len(adjusted)) + ' UI threads prioritized' if enabled else 'normal'), flush=True)
         active = enabled if not enabled or adjusted else 'waiting'
     time.sleep(4)

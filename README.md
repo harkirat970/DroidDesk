@@ -24,6 +24,7 @@ If GNOME closes on its own in PRoot, open **Settings → PRoot process limits**.
 - **Display** — Native keeps the desktop at your phone’s landscape resolution. Use Display scale to zoom in, then pan with two fingers.
 - **Keyboard** — Tap the keyboard button to type. If you use a USB or Bluetooth keyboard with chroot, turn on **Exclusive keyboard** to send shortcuts to GNOME. Leave Desktop to hand it back to Android.
 - **Steam** — Turn on **Install Steam ARM64** in Settings and restart GNOME. Open Steam from the drawer to finish the download. Steam uses mouse-style taps so the touch keyboard stays out of the way.
+- **Droidspaces** — Check support under **Settings → Runtime**. On compatible phones, **Droidspaces options** lets you adjust graphics, startup and resource limits. [Custom kernel guide](https://github.com/ravindu644/Droidspaces-OSS/blob/main/Documentation/Kernel-Configuration.md)
 
 ## Updating
 

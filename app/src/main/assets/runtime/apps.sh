@@ -14,22 +14,6 @@ apt-get -o Acquire::Retries=3 -y --no-install-recommends install \
     python3 python3-gi gir1.2-gtk-3.0 gir1.2-glib-2.0 dconf-cli desktop-file-utils neofetch x11-xserver-utils usbutils \
     evolution-data-server ibus ibus-typing-booster gjs zenity synaptic \
     pulseaudio pulseaudio-utils ffmpeg gstreamer1.0-libav gstreamer1.0-plugins-good vlc
-# Container sessions have no logind seat. Only package management is authorized
-# for Debian's desktop user. Android policy and root-manager settings are untouched.
-install -d -m 755 /etc/polkit-1/rules.d
-cat > /etc/polkit-1/rules.d/49-androix-packages.rules <<'RULES'
-polkit.addRule(function(action, subject) {
-    if (!subject.isInGroup('sudo')) return polkit.Result.NOT_HANDLED;
-    if (action.id == 'org.freedesktop.packagekit.package-install' ||
-        action.id == 'org.freedesktop.packagekit.package-remove' ||
-        action.id == 'org.freedesktop.packagekit.system-update' ||
-        action.id == 'org.freedesktop.packagekit.system-sources-refresh' ||
-        action.id == 'com.ubuntu.pkexec.gdebi.gtk' ||
-        action.id == 'org.debian.pkexec.gdebi-gtk') return polkit.Result.AUTH_ADMIN_KEEP;
-});
-polkit.addAdminRule(function(action, subject) { return ['unix-group:sudo']; });
-RULES
-chmod 644 /etc/polkit-1/rules.d/49-androix-packages.rules
 cat > /usr/local/bin/androix-gpu <<'GPU'
 #!/bin/bash
 set -e

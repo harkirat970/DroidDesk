@@ -230,7 +230,15 @@ class DebianService : Service() {
         Os.chmod(File(control, "extras").path, 420)
         File(control, "resolution").writeText(resolution)
         Os.chmod(File(control, "resolution").path, 420)
-        File(control, "graphics").writeText("auto")
+        val prefs = getSharedPreferences("androix", MODE_PRIVATE)
+        val gpu = !container || prefs.getBoolean("containerGpu", true)
+        File(control, "graphics").writeText(if (gpu) "auto" else "software")
+        if (container) {
+            File(control, "container-files").apply {
+                writeText(if (prefs.getBoolean("containerFiles", false)) "on" else "off")
+                Os.chmod(path, 420)
+            }
+        }
         Os.chmod(File(control, "graphics").path, 420) // Read by Debian uid 1000, not Android's app UID.
         File(control, "x11-socket-dir").writeText(X11Runtime.socketDirectory(this).path)
         val memory = getSharedPreferences("androix", MODE_PRIVATE).getInt("containerMemory", 0).takeIf { it in listOf(0, 2, 4, 6, 8) } ?: 0
@@ -254,7 +262,7 @@ class DebianService : Service() {
     }
 
     private fun heartbeat() {
-        if (!proot && !container) WorkspaceDevices.sync(this, control)
+        if (!proot) WorkspaceDevices.sync(this, control, container)
         val awake = File(control, "awake")
         if (RuntimeStore.visible && getSharedPreferences("androix", MODE_PRIVATE).getBoolean("keepAwake", false)) {
             if (!awake.exists()) awake.createNewFile()
@@ -358,13 +366,15 @@ class DebianService : Service() {
         check(File(directory, "installed").exists()) { "Install Debian first." }
         val rootfs = File(directory, "rootfs")
         upgradeApps()
-        prepareGraphics()
+        if (!container || File(control, "graphics").readText() == "auto") prepareGraphics()
         prepareMedia()
         if (container) {
             val support = DroidspacesRuntime.probe(this)
             check(support.available) { support.detail }
             RuntimeStore.log(support.detail)
             if (!support.memoryLimit) File(control, "container-memory").writeText("0")
+            val cpu = getSharedPreferences("androix", MODE_PRIVATE).getInt("containerCpu", 0)
+            File(control, "container-cpu").writeText(if (support.cpuLimit && cpu in setOf(1, 2, 4, 6)) cpu.toString() else "0")
             if (!File(rootfs, "usr/share/androix/container-v1").isFile) {
                 RuntimeStore.change { it.copy(stage = "Preparing container login services") }
                 runGuest("container")

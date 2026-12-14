@@ -2,6 +2,7 @@
 // windows, folder popovers, the dash and the user's saved order are untouched.
 const Main = imports.ui.main;
 const St = imports.gi.St;
+const Pango = imports.gi.Pango;
 
 class PhoneGrid {
     enable() {
@@ -26,6 +27,7 @@ class PhoneGrid {
             });
         }
         this.grid = Main.overview._overview.controls.appDisplay._grid;
+        this.childAdded = this.grid.connect('actor-added', (_, item) => this.wrapName(item, this.wrapNames));
         this.previousSize = this.grid.layout_manager.fixed_icon_size;
         this.previousModes = this.grid._gridModes;
         this.context = St.ThemeContext.get_for_stage(global.stage);
@@ -45,6 +47,25 @@ class PhoneGrid {
         this.steam = steam;
     }
 
+    wrapName(item, enabled) {
+        const text = item.icon?.label?.clutter_text;
+        if (!text)
+            return;
+        if (enabled && !item._droiddeskLabel) {
+            item._droiddeskLabel = { hover: item._expandTitleOnHover, wrap: text.line_wrap,
+                mode: text.line_wrap_mode, alignment: text.line_alignment, ellipsize: text.ellipsize };
+            item._expandTitleOnHover = false;
+            text.set({ line_wrap: true, line_wrap_mode: Pango.WrapMode.WORD_CHAR,
+                line_alignment: Pango.Alignment.CENTER, ellipsize: Pango.EllipsizeMode.END });
+        } else if (!enabled && item._droiddeskLabel) {
+            const original = item._droiddeskLabel;
+            item._expandTitleOnHover = original.hover;
+            text.set({ line_wrap: original.wrap, line_wrap_mode: original.mode,
+                line_alignment: original.alignment, ellipsize: original.ellipsize });
+            delete item._droiddeskLabel;
+        }
+    }
+
     update() {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
@@ -52,6 +73,12 @@ class PhoneGrid {
         const width = monitor.width / this.context.scale_factor;
         const height = monitor.height / this.context.scale_factor;
         const landscape = width >= height;
+        this.wrapNames = height >= 520 && width >= 500;
+        if (this.wrapNames)
+            this.grid.add_style_class_name('droiddesk-grid');
+        else
+            this.grid.remove_style_class_name('droiddesk-grid');
+        this.grid.get_children().forEach(item => this.wrapName(item, this.wrapNames));
         const rows = landscape ? 2 : 4;
         const columns = landscape ? (width >= 1440 ? 6 : width >= 1024 ? 5 : 4) : 3;
         // Leave space for the search field, workspace previews and dock.
@@ -93,6 +120,9 @@ class PhoneGrid {
         }
         this.context.disconnect(this.scaleChanged);
         Main.layoutManager.disconnect(this.monitorsChanged);
+        this.grid.disconnect(this.childAdded);
+        this.grid.get_children().forEach(item => this.wrapName(item, false));
+        this.grid.remove_style_class_name('droiddesk-grid');
         this.apply(this.previousModes, this.previousSize);
         this.grid = null;
     }

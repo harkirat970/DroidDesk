@@ -4,10 +4,12 @@ import android.content.Context
 import dev.androix.app.ShellRunner
 import org.json.JSONObject
 
-data class ContainerSupport(val available: Boolean, val detail: String, val memoryLimit: Boolean = false)
+data class ContainerSupport(val available: Boolean, val detail: String, val memoryLimit: Boolean = false,
+    val cpuLimit: Boolean = false)
 
 /** Optional integration with the user's installed Droidspaces engine. */
 object DroidspacesRuntime {
+    const val KERNEL_GUIDE = "https://github.com/ravindu644/Droidspaces-OSS/blob/main/Documentation/Kernel-Configuration.md"
     const val BINARY = "/data/local/Droidspaces/bin/droidspaces"
     suspend fun probe(context: Context): ContainerSupport {
         val result = ShellRunner.run("test -x '$BINARY' && '$BINARY' --json check", context.filesDir, true)
@@ -23,6 +25,7 @@ object DroidspacesRuntime {
                 .filter { json.optInt(it) != 1 }.joinToString(", ")
             return ContainerSupport(false, "Missing support: $missing")
         }
-        return ContainerSupport(true, "Droidspaces $version · kernel compatible", json.optInt("memory_limit") == 1)
+        return ContainerSupport(true, "Droidspaces $version · kernel compatible",
+            json.optInt("memory_limit") == 1, json.optInt("cpu_limit") == 1)
     }
 }

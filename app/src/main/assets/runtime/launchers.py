@@ -21,6 +21,10 @@ def transform(line):
         return line
     binary, rest = match.groups()
     path = Path(binary.strip('"'))
+    if path.name.lower() in ('telegram', 'telegram-desktop'):
+        # Keep the GNOME compositor on the GPU. Qt's fullscreen player needs
+        # a separate, stable GL context on this copy-based X11 server.
+        return 'Exec=/usr/local/bin/droiddesk-telegram ' + binary + rest
     if not path.is_absolute():
         found = shutil.which(str(path))
         if not found:

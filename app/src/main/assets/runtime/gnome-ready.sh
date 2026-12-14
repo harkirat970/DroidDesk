@@ -6,7 +6,9 @@ if [ "${ANDROIX_PROOT:-0}" != 1 ] && [ "${ANDROIX_CONTAINER:-0}" != 1 ]; then
 fi
 exec </dev/null
 python3 /usr/local/lib/drioddesk/launchers.py &
-if [ "${ANDROIX_PROOT:-0}" != 1 ] && [ "${ANDROIX_CONTAINER:-0}" != 1 ]; then
+# A Droidspaces boot has logind, but "run" has no local login seat.
+# Register per-application auth agents just as in a chroot.
+if [ "${ANDROIX_PROOT:-0}" != 1 ]; then
     python3 /usr/local/lib/drioddesk/package-agent.py &
 fi
 /bin/bash /usr/local/lib/drioddesk/preferences.sh
@@ -46,7 +48,9 @@ done
 test -f "$XDG_RUNTIME_DIR/androix-gnome-ready" || { echo 'GNOME Shell did not become ready.'; exit 1; }
 if [ -p /run/androix/terminal.in ]; then python3 /usr/local/lib/drioddesk/terminal.py & fi
 (python3 /usr/local/lib/drioddesk/steam-install.py || echo ANDROIX_STEAM_FAILED) &
-nautilus --new-window "$HOME" >/tmp/androix-files.log 2>&1 &
+if [ "${ANDROIX_CONTAINER:-0}" != 1 ] || [ "$(cat /run/androix/container-files)" = on ]; then
+    nautilus --new-window "$HOME" >/tmp/androix-files.log 2>&1 &
+fi
 INHIBITOR=
 while kill -0 "$SESSION_PID" 2>/dev/null; do
     # Android and GNOME have independent idle timers. Hold a session-only

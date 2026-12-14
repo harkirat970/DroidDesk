@@ -45,6 +45,8 @@ DNS=$(sed -n 's/^nameserver //p' "$CONTROL/resolv.conf" | tr '\n' ',' | sed 's/,
 printf 'dns_servers=%s\n' "$DNS" >> "$CONFIG"
 MEMORY=$(cat "$CONTROL/container-memory" 2>/dev/null || echo 0)
 case "$MEMORY" in 2|4|6|8) printf 'memory_limit=%s\n' "$((MEMORY * 1073741824))" >> "$CONFIG";; esac
+CPU=$(cat "$CONTROL/container-cpu" 2>/dev/null || echo 0)
+case "$CPU" in 1|2|4|6) printf 'cpu_quota=%s\ncpu_period=100000\n' "$((CPU * 100000))" >> "$CONFIG";; esac
 OWNED=0
 cleanup() {
     if [ "$OWNED" = 1 ]; then
@@ -57,7 +59,9 @@ OWNED=1
 "$ENGINE" --config="$CONFIG" start
 echo 'Droidspaces container started; waiting for Debian login services.'
 "$ENGINE" --name="$NAME" run /bin/bash -c 'for i in {1..45}; do [ -S /run/dbus/system_bus_socket ] && systemctl is-active --quiet systemd-logind && exit 0; sleep 1; done; echo "Debian login services did not start"; exit 1'
-"$ENGINE" --name="$NAME" run /usr/bin/env ANDROIX_CONTAINER=1 /bin/bash /run/androix/desktop.sh &
+# Droidspaces can export en_US.UTF-8 even when the minimal Debian image only
+# provides C.UTF-8. The terminal server inherits the bus locale at startup.
+"$ENGINE" --name="$NAME" run /usr/bin/env ANDROIX_CONTAINER=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 /bin/bash /run/androix/desktop.sh &
 CHILD=$!
 # Count missed service updates while the guest is awake. Time spent in
 # Android suspend or a wall-clock correction is not a crashed service.

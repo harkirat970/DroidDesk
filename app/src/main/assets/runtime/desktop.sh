@@ -49,6 +49,9 @@ else
     dbus-daemon --system --fork --nopidfile --nosyslog
 fi
 /bin/bash /run/androix/workspace.sh
+if [ "${ANDROIX_CONTAINER:-0}" = 1 ]; then
+    python3 -I /run/androix/performance.py &
+fi
 install -d -m 755 /run/androix-autostart
 for component in A11ySettings Keyboard XSettings; do
     cp "/etc/xdg/autostart/org.gnome.SettingsDaemon.$component.desktop" /run/androix-autostart/

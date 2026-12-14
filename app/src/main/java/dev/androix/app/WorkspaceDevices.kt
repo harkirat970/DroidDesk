@@ -49,14 +49,14 @@ object WorkspaceDevices {
     fun controllers(): List<InputDevice> = InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }
         .filter { !it.isVirtual && (it.supportsSource(InputDevice.SOURCE_GAMEPAD) || it.supportsSource(InputDevice.SOURCE_JOYSTICK)) }
 
-    fun sync(context: Context, control: File) {
+    fun sync(context: Context, control: File, container: Boolean = false) {
         val prefs = context.getSharedPreferences("androix", Context.MODE_PRIVATE)
-        val usb = selected(context)
-        val pads = if (prefs.getBoolean("controllers", true)) controllers() else emptyList()
+        val usb = if (container) null else selected(context)
+        val pads = if (!container && prefs.getBoolean("controllers", true)) controllers() else emptyList()
         val data = buildString {
             if (usb != null) append("usb ${usb.deviceName} ${usb.vendorId} ${usb.productId}\n")
             for (pad in pads) append("pad ${pad.vendorId} ${pad.productId}\n")
-            if (prefs.getBoolean("performance", false)) append("performance\n")
+            if (prefs.getBoolean(if (container) "containerPerformance" else "performance", false)) append("performance\n")
         }
         val file = File(control, "devices")
         if (file.isFile && file.readText() == data) return

@@ -25,6 +25,20 @@ install -D -m 755 /run/androix/steam-client.sh /usr/local/bin/androix-steam
 GRID=/usr/local/share/gnome-shell/extensions/grid@androix.local
 install -d -m 755 "$GRID"
 install -m 644 /run/androix/app-grid.js "$GRID/extension.js"
+cat > "$GRID/stylesheet.css" <<'STYLE'
+/* Reserve space for app names independently of icon texture size. */
+.droiddesk-grid .app-well-app .overview-icon.overview-icon-with-label {
+    padding: 4px;
+    min-width: 100px;
+    font-size: 12px;
+}
+.droiddesk-grid .app-well-app .overview-icon.overview-icon-with-label > StBoxLayout {
+    spacing: 3px;
+}
+.droiddesk-grid .app-well-app .overview-icon.overview-icon-with-label StLabel {
+    max-height: 32px;
+}
+STYLE
 cat > "$GRID/metadata.json" <<'GRID'
 {"uuid":"grid@androix.local","name":"DroidDesk app grid","description":"Larger app icons for phone displays","shell-version":["43"]}
 GRID
@@ -48,7 +62,40 @@ install -D -m 755 /run/androix/steam-install.py /usr/local/lib/drioddesk/steam-i
 install -D -m 755 /run/androix/proton.py /usr/local/lib/drioddesk/proton.py
 install -D -m 755 /run/androix/preferences.sh /usr/local/lib/drioddesk/preferences.sh
 install -D -m 755 /run/androix/launchers.py /usr/local/lib/drioddesk/launchers.py
+cat > /usr/local/bin/droiddesk-telegram <<'TELEGRAM'
+#!/bin/sh
+# Qt otherwise doubles the window minimum size on GNOME's 2x phone display.
+unset MESA_LOADER_DRIVER_OVERRIDE VK_ICD_FILENAMES VK_DRIVER_FILES TU_DEBUG MESA_VK_WSI_DEBUG LIBGL_KOPPER_DRI2 LIBGL_KOPPER_DISABLE ZINK_DESCRIPTORS glx_extension_override vblank_mode
+export QT_AUTO_SCREEN_SCALE_FACTOR=0 QT_ENABLE_HIGHDPI_SCALING=0 QT_SCALE_FACTOR=1 QT_FONT_DPI=96
+export QT_QPA_PLATFORM=xcb QT_X11_NO_MITSHM=1 QT_OPENGL=software QT_QUICK_BACKEND=software
+export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=3
+exec "$@"
+TELEGRAM
+chmod 755 /usr/local/bin/droiddesk-telegram
 install -D -m 755 /run/androix/package-agent.py /usr/local/lib/drioddesk/package-agent.py
+# Reapply the managed package policy on upgrades and repairs as well as
+# fresh installs. Do not reload polkit when the policy is unchanged.
+install -d -m 755 /etc/polkit-1/rules.d
+RULE=/etc/polkit-1/rules.d/49-androix-packages.rules
+TEMP_RULE=$(mktemp /etc/polkit-1/rules.d/.androix.XXXXXX)
+cat > "$TEMP_RULE" <<'RULES'
+polkit.addRule(function(action, subject) {
+    if (!subject.isInGroup('sudo')) return polkit.Result.NOT_HANDLED;
+    if (action.id == 'org.freedesktop.packagekit.package-install' ||
+        action.id == 'org.freedesktop.packagekit.package-remove' ||
+        action.id == 'org.freedesktop.packagekit.system-update' ||
+        action.id == 'org.freedesktop.packagekit.system-sources-refresh' ||
+        action.id == 'com.ubuntu.pkexec.gdebi.gtk' ||
+        action.id == 'org.debian.pkexec.gdebi-gtk') return polkit.Result.AUTH_ADMIN_KEEP;
+});
+polkit.addAdminRule(function(action, subject) { return ['unix-group:sudo']; });
+RULES
+chmod 644 "$TEMP_RULE"
+if cmp -s "$TEMP_RULE" "$RULE"; then
+    rm -f "$TEMP_RULE"
+else
+    mv -f "$TEMP_RULE" "$RULE"
+fi
 install -D -m 755 /run/androix/software.py /usr/local/bin/drioddesk-software
 for name in androix-software androix-deb-installer; do
     printf '#!/bin/sh\nexec /usr/local/bin/drioddesk-software "$@"\n' > "/usr/local/bin/$name"
