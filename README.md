@@ -40,6 +40,10 @@ Browsing, coding, installing Debian apps, sound, touch, and keyboard and mouse i
 
 Using chroot? [Settings](docs/setup.md#session-settings) can send external keyboard shortcuts straight to GNOME and remember your keyring password.
 
+**important information**
+chromium and electron apps suffer some rendering problem I will soon look into this issue. your contribution matters I encourage you to test and find bugs and give me logs or find a solution to contribute in project 
+
+
 **Does it play games?**
 
 Yes. Port of Call and SOS OPS! ran on the test phone. Steam ARM64 is optional and still experimental. Your mileage will vary by game.
