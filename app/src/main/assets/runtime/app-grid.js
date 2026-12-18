@@ -1,8 +1,9 @@
-// GNOME 43. Restrict layout changes to the applications view. Desktop
-// windows, folder popovers, the dash and the user's saved order are untouched.
+// GNOME 43 phone layout and window controls.
 const Main = imports.ui.main;
 const St = imports.gi.St;
 const Pango = imports.gi.Pango;
+const Meta = imports.gi.Meta;
+const GLib = imports.gi.GLib;
 
 class PhoneGrid {
     enable() {
@@ -10,6 +11,8 @@ class PhoneGrid {
         // accessibility switch is off. Let that switch be the sole authority.
         const keyboard = Main.keyboard;
         this.steam = false;
+        this.mouse = false;
+        this.dragEnded = global.display.connect('grab-op-end', () => this.clearPreview());
         this.focusChanged = global.display.connect('notify::focus-window', () => this.syncInput());
         this.syncInput();
         if (keyboard && keyboard._lastDeviceIsTouchscreen && keyboard._syncEnabled) {
@@ -36,14 +39,57 @@ class PhoneGrid {
         this.update();
     }
 
+    clearPreview() {
+        // A cancelled client-side move can leave GNOME 43's blue snap overlay
+        // above the entire desktop, even after focus moves to another app.
+        const preview = Main.wm._tilePreview;
+        if (preview?.visible) {
+            Main.wm._hideTilePreview();
+            preview.hide();
+        }
+    }
+
+    fitRestoredWindow() {
+        if (this.fitTimer)
+            GLib.source_remove(this.fitTimer);
+        // Let Qt finish restoring its saved bounds and X11 apply the hints.
+        this.fitTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 350, () => {
+            this.fitTimer = 0;
+            const win = this.window;
+            if (!win || win.get_window_type() !== Meta.WindowType.NORMAL ||
+                win.is_fullscreen() || win.get_maximized() || win.minimized || !win.allows_resize())
+                return GLib.SOURCE_REMOVE;
+            const area = win.get_work_area_current_monitor();
+            const frame = win.get_frame_rect();
+            if (frame.height >= area.height || frame.width >= area.width ||
+                frame.y < area.y || frame.x + frame.width < area.x + 96 ||
+                frame.x > area.x + area.width - 96) {
+                const width = Math.min(frame.width, Math.floor(area.width * .9));
+                const height = Math.min(frame.height, Math.floor(area.height * .86));
+                win.move_resize_frame(false, area.x + Math.floor((area.width - width) / 2),
+                    area.y + Math.floor((area.height - height) / 2), width, height);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     syncInput() {
+        this.clearPreview();
         const win = global.display.focus_window;
+        this.windowSignals?.forEach(id => this.window.disconnect(id));
+        this.window = win;
+        this.windowSignals = win ? ['maximized-horizontally', 'maximized-vertically', 'fullscreen']
+            .map(prop => win.connect('notify::' + prop, () => this.fitRestoredWindow())) : [];
+        this.fitRestoredWindow();
         const steam = !!win && [win.get_wm_class(), win.get_wm_class_instance()]
             .some(name => /^steam(?:webhelper)?(?:\.exe)?$/i.test(name || ''));
         if (steam && Main.keyboard)
             Main.keyboard.close();
-        if (this.steam !== steam)
-            print(steam ? 'ANDROIX_POINTER=mouse' : 'ANDROIX_POINTER=default');
+        const mouse = steam || (!!win && [win.get_wm_class(), win.get_wm_class_instance()]
+            .some(name => /^(?:org\.telegram\.desktop|telegram[-_]?desktop|telegram|blender|obsidian|chatgpt)$/i.test(name || '')));
+        if (this.mouse !== mouse)
+            print(mouse ? 'ANDROIX_POINTER=mouse' : 'ANDROIX_POINTER=default');
+        this.mouse = mouse;
         this.steam = steam;
     }
 
@@ -110,7 +156,14 @@ class PhoneGrid {
     }
 
     disable() {
+        global.display.disconnect(this.dragEnded);
+        if (this.fitTimer)
+            GLib.source_remove(this.fitTimer);
+        this.fitTimer = 0;
         global.display.disconnect(this.focusChanged);
+        this.windowSignals.forEach(id => this.window.disconnect(id));
+        this.windowSignals = [];
+        this.window = null;
         if (this.keyboardChanged)
             Main.keyboard.disconnect(this.keyboardChanged);
         print('ANDROIX_POINTER=default');

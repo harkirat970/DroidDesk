@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 
 @Composable
-fun KeyringDialog(dismiss: () -> Unit, saved: () -> Unit) {
+fun KeyringDialog(vault: KeyringVault, dismiss: () -> Unit, saved: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var secret by remember { mutableStateOf("") }
@@ -40,7 +40,7 @@ fun KeyringDialog(dismiss: () -> Unit, saved: () -> Unit) {
             busy = true
             val input = secret
             scope.launch {
-                failed = withContext(Dispatchers.IO) { runCatching { KeyringVault.save(context, input) }.isFailure }
+                failed = withContext(Dispatchers.IO) { runCatching { vault.save(context, input) }.isFailure }
                 secret = ""
                 busy = false
                 if (!failed) saved()

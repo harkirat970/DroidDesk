@@ -1,4 +1,4 @@
-"""Focused chroot input, using one preselected evdev descriptor."""
+"""Focused desktop input, using one preselected evdev descriptor."""
 import ctypes as c
 import fcntl
 import os

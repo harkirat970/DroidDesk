@@ -10,6 +10,32 @@ spec.loader.exec_module(proton)
 
 
 class ProtonTest(unittest.TestCase):
+    def test_arm64_repair_ignores_x86_and_only_requests_missing_tools(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(proton.os.environ, {}, clear=True):
+            base = Path(directory)
+            common = base / 'steamapps/common'
+            (common / 'Proton - Experimental/files/bin').mkdir(parents=True)
+            (common / 'SteamLinuxRuntime_4').mkdir()
+            self.assertEqual(set(proton.missing_tools(base)), {'4628740', '4185400'})
+            wine = common / 'Proton 11.0 (ARM64)/files/bin-arm64/wine'
+            wine.parent.mkdir(parents=True)
+            wine.touch()
+            with patch.object(proton.shutil, 'which', return_value='zenity'), patch.object(
+                    proton.subprocess, 'run') as run:
+                run.return_value.returncode = 1
+                proton.offer_tools(base)
+                self.assertEqual(run.call_count, 1)
+                run.return_value.returncode = 0
+                proton.offer_tools(base)
+                self.assertEqual(run.call_args.args[0][-1], 'steam://install/4185400')
+                runtime = common / 'SteamLinuxRuntime_4-arm64/steamrt4_platform_test/files/lib/aarch64-linux-gnu'
+                runtime.mkdir(parents=True)
+                for lib in ('ld-linux-aarch64.so.1', 'libc.so.6'):
+                    (runtime / lib).touch()
+                run.reset_mock()
+                proton.offer_tools(base)
+                run.assert_not_called()
+
     def test_two_launches_restore_the_verified_binary_even_after_a_crash(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(
                 proton.os, 'confstr', return_value='glibc 2.36', create=True):

@@ -21,7 +21,7 @@ internal fun ExclusiveKeyboard(enabled: Boolean) {
     val context = LocalContext.current
     val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(enabled, focused) {
-        if (!enabled || !focused || RuntimeStore.mode(context) != "ROOTED") return@LaunchedEffect
+        if (!enabled || !focused || RuntimeStore.mode(context) !in setOf("ROOTED", "DROIDSPACES")) return@LaunchedEffect
         val control = RuntimeStore.directory(context).resolve("control")
         while (isActive) {
             val board = InputDevice.getDeviceIds().asSequence().firstNotNullOfOrNull { id ->

@@ -51,8 +51,8 @@ object WorkspaceDevices {
 
     fun sync(context: Context, control: File, container: Boolean = false) {
         val prefs = context.getSharedPreferences("androix", Context.MODE_PRIVATE)
-        val usb = if (container) null else selected(context)
-        val pads = if (!container && prefs.getBoolean("controllers", true)) controllers() else emptyList()
+        val usb = selected(context)
+        val pads = if (prefs.getBoolean("controllers", true)) controllers() else emptyList()
         val data = buildString {
             if (usb != null) append("usb ${usb.deviceName} ${usb.vendorId} ${usb.productId}\n")
             for (pad in pads) append("pad ${pad.vendorId} ${pad.productId}\n")
@@ -90,6 +90,10 @@ fun DevicesDialog(dismiss: () -> Unit) {
                 Switch(pads, { pads = it; prefs.edit().putBoolean("controllers", it).apply() })
             }
             Text(names.ifBlank { "Pair a Bluetooth controller or connect one over USB OTG." })
+            TextButton(onClick = {
+                runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                    .onFailure { error = "Bluetooth settings unavailable." }
+            }) { Text("Pair Bluetooth device") }
             HorizontalDivider()
             Text("USB passthrough", style = MaterialTheme.typography.titleMedium)
             Text("Choose one accessory to give Debian direct access until you unplug it. Close apps using it before disconnecting.")

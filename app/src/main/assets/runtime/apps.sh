@@ -8,7 +8,7 @@ dpkg --configure -a
 apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
 apt-get -o Acquire::Retries=3 -y --no-install-recommends install \
     gnome-software gnome-packagekit packagekit packagekit-tools appstream gnome-keyring \
-    firefox-esr gdebi polkitd pkexec policykit-1-gnome gir1.2-vte-2.91 \
+    firefox-esr chromium-sandbox gdebi polkitd pkexec policykit-1-gnome gir1.2-vte-2.91 \
     gnome-backgrounds adwaita-icon-theme xdg-utils xdg-user-dirs shared-mime-info xkb-data \
     sudo curl unzip libvulkan1 vulkan-tools mesa-vulkan-drivers glmark2 libxtst6 \
     python3 python3-gi gir1.2-gtk-3.0 gir1.2-glib-2.0 dconf-cli desktop-file-utils neofetch x11-xserver-utils usbutils \

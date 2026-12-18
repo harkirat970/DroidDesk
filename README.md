@@ -22,9 +22,10 @@ If GNOME closes on its own in PRoot, open **Settings → PRoot process limits**.
 
 - **Apps** — Open Software from the dock or install packages with `sudo apt install`. In the app drawer, swipe sideways or press Page Down to see the next page.
 - **Display** — Native keeps the desktop at your phone’s landscape resolution. Use Display scale to zoom in, then pan with two fingers.
-- **Keyboard** — Tap the keyboard button to type. If you use a USB or Bluetooth keyboard with chroot, turn on **Exclusive keyboard** to send shortcuts to GNOME. Leave Desktop to hand it back to Android.
+- **Windows** — Use the app’s title bar to restore a window, then drag it to move. With a physical keyboard, Alt + F10 toggles maximize.
+- **Keyboard** — Tap the keyboard button to type. With chroot or Droidspaces, turn on **Exclusive keyboard** to send USB or Bluetooth keyboard shortcuts to GNOME. Leave Desktop to hand it back to Android.
 - **Steam** — Turn on **Install Steam ARM64** in Settings and restart GNOME. Open Steam from the drawer to finish the download. Steam uses mouse-style taps so the touch keyboard stays out of the way.
-- **Droidspaces** — Check support under **Settings → Runtime**. On compatible phones, **Droidspaces options** lets you adjust graphics, startup and resource limits. [Custom kernel guide](https://github.com/ravindu644/Droidspaces-OSS/blob/main/Documentation/Kernel-Configuration.md)
+- **Droidspaces** — Check support under **Settings → Runtime**. Open **Droidspaces options** for GPU passthrough, USB accessories, Bluetooth pairing, keyring unlock and resource limits. [Custom kernel guide](https://github.com/ravindu644/Droidspaces-OSS/blob/main/Documentation/Kernel-Configuration.md)
 
 ## Updating
 
@@ -38,11 +39,11 @@ If Steam keeps verifying files and closing, update DroidDesk and launch Steam fr
 
 Browsing, coding, installing Debian apps, sound, touch, and keyboard and mouse input. You can also mirror the desktop to a TV if your phone supports it.
 
-Using chroot? [Settings](docs/setup.md#session-settings) can send external keyboard shortcuts straight to GNOME and remember your keyring password.
+Chroot and Droidspaces share your home folder. Enable [keyring unlock](docs/setup.md#session-settings) separately for each.
 
-**important information**
-chromium and electron apps suffer some rendering problem I will soon look into this issue. your contribution matters I encourage you to test and find bugs and give me logs or find a solution to contribute in project 
+**Still seeing rendering issues?**
 
+Chromium and Electron apps now use the GPU when the desktop passes its graphics test. Some drivers and apps still have issues. Please [report a bug](https://github.com/harkirat970/DroidDesk/issues) with your phone model, runtime, app version and relevant logs. Remove private details first. Fixes are welcome.
 
 **Does it play games?**
 

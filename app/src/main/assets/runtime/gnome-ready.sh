@@ -1,11 +1,13 @@
 #!/bin/bash
 set -eu
-if [ "${ANDROIX_PROOT:-0}" != 1 ] && [ "${ANDROIX_CONTAINER:-0}" != 1 ]; then
+if [ "${ANDROIX_PROOT:-0}" != 1 ]; then
     # Only the foreground unlock helper reads the private service pipe.
     timeout 15 python3 -I /run/androix/unlock-keyring.py || echo 'Keyring auto-unlock unavailable.'
 fi
 exec </dev/null
-python3 /usr/local/lib/drioddesk/launchers.py &
+# Prepare shortcuts before GNOME indexes them. Open X11 only after Mutter owns
+# the display, so its startup reset cannot terminate the window watcher.
+python3 /usr/local/lib/drioddesk/launchers.py --sync || echo 'Shortcut preparation failed.'
 # A Droidspaces boot has logind, but "run" has no local login seat.
 # Register per-application auth agents just as in a chroot.
 if [ "${ANDROIX_PROOT:-0}" != 1 ]; then
@@ -46,6 +48,7 @@ for attempt in $(seq 1 90); do
     sleep 1
 done
 test -f "$XDG_RUNTIME_DIR/androix-gnome-ready" || { echo 'GNOME Shell did not become ready.'; exit 1; }
+python3 /usr/local/lib/drioddesk/launchers.py &
 if [ -p /run/androix/terminal.in ]; then python3 /usr/local/lib/drioddesk/terminal.py & fi
 (python3 /usr/local/lib/drioddesk/steam-install.py || echo ANDROIX_STEAM_FAILED) &
 if [ "${ANDROIX_CONTAINER:-0}" != 1 ] || [ "$(cat /run/androix/container-files)" = on ]; then

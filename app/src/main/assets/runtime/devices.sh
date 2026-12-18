@@ -26,7 +26,7 @@ is_gamepad() {
     [ "$#" -eq 1 ] && [ $((0x$1 & 3)) -eq 3 ]
 }
 
-# Android creates a private, short-lived FIFO only for a focused chroot
+# Android creates a private, short-lived FIFO only for a focused rooted
 # desktop. Pass a single read-only descriptor, never a host input directory.
 sync_keyboard() {
     local PIPE ID IDS VENDOR PRODUCT SYS V P BUS
@@ -46,7 +46,7 @@ sync_keyboard() {
             read -r V < "$SYS/device/id/vendor" || continue
             read -r P < "$SYS/device/id/product" || continue
             [ "$((0x$V))" = "$VENDOR" ] && [ "$((0x$P))" = "$PRODUCT" ] || continue
-            chroot "$ROOT" /usr/bin/python3 -I /run/androix/keyboard-grab.py "$ID" 7<"/dev/input/${SYS##*/}" &
+            chroot "${KEYBOARD_ROOT:-$ROOT}" /usr/bin/python3 -I /run/androix/keyboard-grab.py "$ID" 7<"/dev/input/${SYS##*/}" &
         done
     done
     return 0

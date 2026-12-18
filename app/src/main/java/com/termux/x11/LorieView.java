@@ -25,6 +25,7 @@ public final class LorieView extends FrameLayout {
     private final android.content.ClipboardManager.OnPrimaryClipChangedListener clipboardListener = this::announceClipboard;
     private boolean nativeResolution;
     private boolean directTouch;
+    private boolean nextDirectTouch;
     private int sentWidth, sentHeight, sentRate, refreshRate, zoom = 100;
     private float panX, panY, panLeft, panTop;
     private boolean panning, outside;
@@ -248,6 +249,9 @@ public final class LorieView extends FrameLayout {
         if (pointer == 0 || shownWidth <= 0 || shownHeight <= 0) return false;
         if (action == MotionEvent.ACTION_DOWN) {
             resetGesture();
+            // Focusing a window can switch its input mode mid-drag.
+            // Keep this contact on the same X11 input device until release.
+            directTouch = nextDirectTouch;
             outside = e.getX() < shownX || e.getX() >= shownX + shownWidth ||
                       e.getY() < shownY || e.getY() >= shownY + shownHeight;
         }
@@ -350,8 +354,7 @@ public final class LorieView extends FrameLayout {
         return true;
     }
     public void setDirectTouch(boolean enabled) {
-        if (directTouch != enabled) resetGesture();
-        directTouch = enabled;
+        nextDirectTouch = enabled;
     }
     private void touch(MotionEvent event, int index, int action) {
         int id = event.getPointerId(index);

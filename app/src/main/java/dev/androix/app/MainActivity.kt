@@ -111,7 +111,9 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var debianKeyboard by remember { mutableStateOf(prefs.getBoolean("debianKeyboard", false)) }
     var captureKeyboard by remember { mutableStateOf(prefs.getBoolean("captureKeyboard", false)) }
     var exclusiveKeyboard by remember { mutableStateOf(prefs.getBoolean("exclusiveKeyboard", false)) }
-    var unlockKeyring by remember { mutableStateOf(KeyringVault.saved(context)) }
+    var runtimeMode by remember { mutableStateOf(RuntimeStore.mode(context)) }
+    val vault = KeyringVault.forMode(runtimeMode == "DROIDSPACES")
+    var unlockKeyring by remember(vault) { mutableStateOf(vault.saved(context)) }
     var keyringSheet by remember { mutableStateOf(false) }
     fun openLink(url: String) {
         try {
@@ -165,14 +167,13 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var notificationInfo by remember { mutableStateOf<String?>(null) }
     val runtime by RuntimeStore.state.collectAsStateWithLifecycle()
     LaunchedEffect(runtime.installed, runtime.busy, runtime.username) {
-        if (!runtime.busy) unlockKeyring = KeyringVault.saved(context)
+        if (!runtime.busy) unlockKeyring = vault.saved(context)
         if (runtime.installed && !runtime.busy && runtime.username == null && runtime.error == null) accountSheet = true
     }
     val shell = remember(runtime.shellReady) {
         if (runtime.shellReady) ShellSession(RuntimeStore.directory(context).resolve("control")) else null
     }
     DisposableEffect(shell) { onDispose { shell?.close() } }
-    var runtimeMode by remember { mutableStateOf(RuntimeStore.mode(context)) }
     val performanceKey = if (runtimeMode == "DROIDSPACES") "containerPerformance" else "performance"
     var performance by remember(performanceKey) { mutableStateOf(prefs.getBoolean(performanceKey, false)) }
     var devicesSheet by rememberSaveable { mutableStateOf(false) }
@@ -280,7 +281,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                 }) { Icon(Icons.Rounded.Fullscreen, "Fullscreen desktop") }
                                 TextButton(onClick = { DebianService.launch(context, DebianService.STOP) }) { Text("Stop", color = MaterialTheme.colorScheme.error) }
                             }
-                            val exclusive = runtimeMode == "ROOTED" && exclusiveKeyboard && runtime.nativeDisplay
+                            val exclusive = runtimeMode != "PROOT" && exclusiveKeyboard && runtime.nativeDisplay
                             ExclusiveKeyboard(exclusive)
                             if (runtime.nativeDisplay) X11Desktop(Modifier.fillMaxSize(), keyboardRequest, runtime.sessionResolution, clipboardSharing, directTouch && !runtime.steamFocus, zoom, activeRate, captureKeyboard || exclusive)
                             else DesktopViewer(Modifier.fillMaxSize(), fullscreen = immersive)
@@ -339,7 +340,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                 Label("WORKSPACE")
                                 SettingsGroup {
                                     if (runtimeMode == "DROIDSPACES") {
-                                        SettingsRow(Icons.Rounded.Layers, "Droidspaces options", "Graphics, resource limits and startup") {
+                                        SettingsRow(Icons.Rounded.Layers, "Droidspaces options", "Hardware, graphics and startup") {
                                             containerOptions = true
                                             if (containerSupport == null) checkContainer()
                                         }
@@ -350,15 +351,15 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                             prefs.edit().putBoolean(performanceKey, it).apply()
                                         }
                                     }
-                                    if (runtimeMode == "ROOTED") {
+                                    if (runtimeMode != "PROOT") {
                                         SettingsRow(Icons.Rounded.Usb, "Controllers & USB", "Bluetooth gamepads and USB accessories") { devicesSheet = true }
                                     }
                                     SettingsRow(Icons.Rounded.Cast, "Mirror desktop", "Wireless TV · Miracast") { mirrorError = null; mirrorSheet = true }
                                     SettingsRow(Icons.Rounded.Person, "Debian account", runtime.username ?: "Finish setup") { if (runtime.installed && !runtime.busy) accountSheet = true }
-                                    if (runtimeMode == "ROOTED") SettingsSwitch(Icons.Rounded.Lock, "Remember keyring password",
+                                    if (runtimeMode != "PROOT") SettingsSwitch(Icons.Rounded.Lock, "Remember keyring password",
                                         if (unlockKeyring) "Unlock at desktop start. Turn off to forget." else "Optional · encrypted with Android Keystore", unlockKeyring) {
                                         if (it) keyringSheet = true else {
-                                            KeyringVault.forget(context)
+                                            vault.forget(context)
                                             unlockKeyring = false
                                         }
                                     }
@@ -372,7 +373,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                         captureKeyboard = it
                                         prefs.edit().putBoolean("captureKeyboard", it).apply()
                                     }
-                                    if (runtimeMode == "ROOTED") SettingsSwitch(Icons.Rounded.KeyboardAlt, "Exclusive keyboard · root", "Route USB or Bluetooth shortcuts to GNOME. Leave Desktop to release.", exclusiveKeyboard) {
+                                    if (runtimeMode != "PROOT") SettingsSwitch(Icons.Rounded.KeyboardAlt, "Exclusive keyboard · root", "Route USB or Bluetooth shortcuts to GNOME. Leave Desktop to release.", exclusiveKeyboard) {
                                         exclusiveKeyboard = it
                                         prefs.edit().putBoolean("exclusiveKeyboard", it).apply()
                                     }
@@ -526,7 +527,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                 installSheet = true
             }
         }
-        if (keyringSheet) KeyringDialog({ keyringSheet = false }) {
+        if (keyringSheet) KeyringDialog(vault, { keyringSheet = false }) {
             unlockKeyring = true
             keyringSheet = false
         }
@@ -601,11 +602,34 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         if (containerOptions) AlertDialog(onDismissRequest = { containerOptions = false },
             title = { Text("Droidspaces") }, text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Caption("Changes apply at the next desktop start.")
-                    SettingsSwitch(Icons.Rounded.Memory, "GPU acceleration", "Use software if the GPU test fails", containerGpu) {
+                    SettingsRow(Icons.Rounded.Usb, "USB passthrough", "Choose an accessory or gamepad") {
+                        containerOptions = false
+                        devicesSheet = true
+                    }
+                    SettingsRow(Icons.Rounded.Bluetooth, "Bluetooth", "Pair controllers, keyboards and audio in Android") {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                            .onFailure { android.widget.Toast.makeText(context, "Bluetooth settings unavailable", android.widget.Toast.LENGTH_SHORT).show() }
+                    }
+                    SettingsSwitch(Icons.Rounded.KeyboardAlt, "Exclusive keyboard · root", "USB or Bluetooth · while Desktop has focus", exclusiveKeyboard) {
+                        exclusiveKeyboard = it
+                        prefs.edit().putBoolean("exclusiveKeyboard", it).apply()
+                    }
+                    HorizontalDivider()
+                    Caption("These changes apply at the next desktop start.")
+                    SettingsSwitch(Icons.Rounded.Lock, "Unlock default keyring", "Use Android Keystore for Droidspaces only", unlockKeyring) {
+                        if (it) {
+                            containerOptions = false
+                            keyringSheet = true
+                        } else {
+                            vault.forget(context)
+                            unlockKeyring = false
+                        }
+                    }
+                    SettingsSwitch(Icons.Rounded.Memory, "GPU passthrough", "Expose GPU devices only · use software if the GPU test fails", containerGpu) {
                         containerGpu = it
                         prefs.edit().putBoolean("containerGpu", it).apply()
                     }
+                    if (runtime.desktop && runtime.nativeDisplay) Caption("Current renderer · " + runtime.renderer)
                     SettingsSwitch(Icons.Rounded.Folder, "Open Files", "Show the home folder at startup", containerFiles) {
                         containerFiles = it
                         prefs.edit().putBoolean("containerFiles", it).apply()

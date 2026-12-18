@@ -214,12 +214,12 @@ class DebianService : Service() {
         check(process.waitFor() == 0 && !RuntimeStore.hasInstallation(directory)) {
             output.trim().ifEmpty { "Deletion incomplete. Check permissions and retry." }
         }
-        if (proot) ProotSession.clearRun(cacheDir) else KeyringVault.forget(this)
+        if (proot) ProotSession.clearRun(cacheDir) else KeyringVault.entries.forEach { it.forget(this) }
     }
 
     private suspend fun prepareControl(resolution: String) {
         Os.chmod(control.path, 493)
-        for (name in listOf("namespace.sh", "network.sh", "devices.sh", "performance.py", "package-agent.py", "software.py", "launchers.py", "workspace.sh", "preferences.sh", "configure.sh", "apps.sh", "media.sh", "steam-client.sh", "steam-install.py", "proton.py", "shell.sh", "terminal.py", "app-grid.js", "account.sh", "gpu.sh", "driver-import.sh", "hardware.py", "arm32.sh", "graphics.sh", "audio.sh", "container.sh", "container-watchdog.sh", "droidspaces.sh", "desktop.sh", "user-desktop.sh", "gnome-session.sh", "gnome-ready.sh", "unlock-keyring.py", "keyboard-grab.py", "proot-session.sh", "vm.sh")) {
+        for (name in listOf("namespace.sh", "network.sh", "devices.sh", "performance.py", "package-agent.py", "software.py", "launchers.py", "window_fit.py", "electron.py", "workspace.sh", "preferences.sh", "configure.sh", "apps.sh", "media.sh", "steam-client.sh", "steam-install.py", "proton.py", "shell.sh", "terminal.py", "app-grid.js", "account.sh", "gpu.sh", "driver-import.sh", "hardware.py", "arm32.sh", "graphics.sh", "audio.sh", "container.sh", "container-watchdog.sh", "droidspaces.sh", "desktop.sh", "user-desktop.sh", "gnome-session.sh", "gnome-ready.sh", "unlock-keyring.py", "keyboard-grab.py", "proot-session.sh", "vm.sh")) {
             // Android's shell does not accept CRLF from Windows checkouts.
             val script = assets.open("runtime/$name").bufferedReader().use { it.readText() }
             File(control, name).writeText(script.replace("\r\n", "\n"))
@@ -404,7 +404,7 @@ class DebianService : Service() {
             audio = AudioBridge(this, control).also { it.start(scope) }
         }
         RuntimeStore.change { it.copy(stage = "Starting GNOME", desktop = false) }
-        val secret = if (proot || container) null else runCatching { KeyringVault.read(this) }
+        val secret = if (proot) null else runCatching { KeyringVault.forMode(container).read(this) }
             .onFailure { RuntimeStore.log("Keyring password unavailable. Unlock the phone or update Settings.") }.getOrNull()
         try { runGuest("desktop", secret) } finally { secret?.fill(0) }
         RuntimeStore.change { it.copy(stage = "Desktop stopped") }

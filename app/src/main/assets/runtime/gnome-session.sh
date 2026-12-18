@@ -45,5 +45,6 @@ export QT_AUTO_SCREEN_SCALE_FACTOR=1
 export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-gtk2}"
 export NO_AT_BRIDGE=1
 export XDG_RUNTIME_DIR=/run/user/1000
+export PATH="$XDG_RUNTIME_DIR/drioddesk/bin:$PATH"
 export XDG_DATA_DIRS="$XDG_RUNTIME_DIR/drioddesk:/usr/local/share:/usr/share"
 exec dbus-run-session -- /bin/bash /run/androix/gnome-ready.sh

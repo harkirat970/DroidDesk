@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Steam compatibility tool for Windows games in an existing ARM64 chroot."""
+"""Steam compatibility tool for ARM64 chroot and Droidspaces desktops."""
 import hashlib
 import os
 import re
@@ -106,7 +106,8 @@ def run_client(base, args):
                 if client_ready(base, client.pid):
                     try:
                         register_wrapper(base)
-                    except (OSError, ValueError) as exc:
+                        offer_tools(base)
+                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
                         print('DroidDesk game compatibility:', exc, file=sys.stderr)
                     break
                 time.sleep(.35)
@@ -199,7 +200,7 @@ def register(base):
         os.replace(out.name, folder / name)
 
 
-def locate(base):
+def components(base):
     roots = [base / 'steamapps/common']
     for key in ('STEAM_COMPAT_LIBRARY_PATHS', 'STEAM_COMPAT_INSTALL_PATH'):
         for item in os.getenv(key, '').split(':'):
@@ -208,14 +209,46 @@ def locate(base):
                 roots.extend([root / 'steamapps/common', root / 'common', root.parent])
     proton = next((p for root in roots for p in [root / 'Proton 11.0 (ARM64)']
                    if (p / 'files/bin-arm64/wine').is_file()), None)
-    if not proton:
-        raise ValueError('Install Proton 11.0 (ARM64) from Steam Library → Tools.')
     for root in roots:
         for lib in sorted((root / 'SteamLinuxRuntime_4-arm64').glob(
                 'steamrt4_platform_*/files/lib/aarch64-linux-gnu'), reverse=True):
             if (lib / 'ld-linux-aarch64.so.1').is_file() and (lib / 'libc.so.6').is_file():
                 return proton, lib
-    raise ValueError('Install Steam Linux Runtime 4 ARM64 from Steam Library → Tools.')
+    return proton, None
+
+
+def missing_tools(base):
+    proton, runtime = components(base)
+    missing = {}
+    if not proton:
+        missing['4628740'] = 'Proton 11.0 (ARM64)'
+    if not runtime:
+        missing['4185400'] = 'Steam Linux Runtime 4.0 - Arm64'
+    return missing
+
+
+def offer_tools(base):
+    # Never count the x86 Experimental build or SteamLinuxRuntime_4 as ARM64.
+    # Ask Steam to handle downloads, licenses, updates and library selection.
+    missing = missing_tools(base)
+    if not missing or not shutil.which('zenity'):
+        return
+    message = ('Windows games need these Steam tools:\n\n' + '\n'.join(missing.values()) +
+               '\n\nInstall through Steam? Allow several GB of space. '
+               'Wait for Downloads to finish before launching a game.')
+    if subprocess.run(['zenity', '--question', '--no-markup', '--title=DroidDesk game setup',
+                       '--text=' + message, '--ok-label=Install', '--cancel-label=Later']).returncode:
+        return
+    for app in missing:
+        subprocess.run([str(base / 'steamrtarm64/steam'), 'steam://install/' + app], timeout=30)
+
+
+def locate(base):
+    proton, runtime = components(base)
+    if not proton or not runtime:
+        raise ValueError('Install ' + ' and '.join(missing_tools(base).values()) +
+                         ' in Steam Library → Tools. Wait for Downloads to finish, then retry.')
+    return proton, runtime
 
 
 def wine_binary(data, loader):

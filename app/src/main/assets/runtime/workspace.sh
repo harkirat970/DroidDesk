@@ -62,6 +62,8 @@ install -D -m 755 /run/androix/steam-install.py /usr/local/lib/drioddesk/steam-i
 install -D -m 755 /run/androix/proton.py /usr/local/lib/drioddesk/proton.py
 install -D -m 755 /run/androix/preferences.sh /usr/local/lib/drioddesk/preferences.sh
 install -D -m 755 /run/androix/launchers.py /usr/local/lib/drioddesk/launchers.py
+install -D -m 644 /run/androix/electron.py /usr/local/lib/drioddesk/electron.py
+install -D -m 644 /run/androix/window_fit.py /usr/local/lib/drioddesk/window_fit.py
 cat > /usr/local/bin/droiddesk-telegram <<'TELEGRAM'
 #!/bin/sh
 # Qt otherwise doubles the window minimum size on GNOME's 2x phone display.
