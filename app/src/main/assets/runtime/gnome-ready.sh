@@ -49,6 +49,10 @@ for attempt in $(seq 1 90); do
 done
 test -f "$XDG_RUNTIME_DIR/androix-gnome-ready" || { echo 'GNOME Shell did not become ready.'; exit 1; }
 python3 /usr/local/lib/drioddesk/launchers.py &
+if [ -f /run/androix/media-session ] && [ -n "${PULSE_SERVER:-}" ]; then
+    /usr/local/bin/droiddesk-video mic &
+    /usr/local/bin/droiddesk-video volume &
+fi
 if [ -p /run/androix/terminal.in ]; then python3 /usr/local/lib/drioddesk/terminal.py & fi
 (python3 /usr/local/lib/drioddesk/steam-install.py || echo ANDROIX_STEAM_FAILED) &
 if [ "${ANDROIX_CONTAINER:-0}" != 1 ] || [ "$(cat /run/androix/container-files)" = on ]; then

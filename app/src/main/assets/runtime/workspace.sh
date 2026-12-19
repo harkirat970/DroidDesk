@@ -6,6 +6,38 @@ umask 022
 # component list turns their absence into the unrecoverable-session screen.
 install -d -m 755 /usr/local/share/gnome-session/sessions
 install -d -m 755 /usr/local/share/applications
+install -D -m 755 /run/androix/video.py /usr/local/bin/droiddesk-video
+cat > /usr/local/share/applications/droiddesk-player.desktop <<'PLAYER'
+[Desktop Entry]
+Type=Application
+Name=DroidDesk Player
+Exec=/usr/local/bin/droiddesk-video play %f
+Icon=multimedia-video-player
+Categories=AudioVideo;Player;
+MimeType=video/mp4;video/webm;video/x-matroska;video/3gpp;
+Actions=Export;
+
+[Desktop Action Export]
+Name=Export H.264 video
+Exec=/usr/local/bin/droiddesk-video convert
+PLAYER
+cat > /usr/local/share/applications/droiddesk-export.desktop <<'EXPORT'
+[Desktop Entry]
+Type=Application
+Name=Export Video
+Exec=/usr/local/bin/droiddesk-video convert %f
+Icon=video-x-generic
+Categories=AudioVideo;Video;
+EXPORT
+cat > /usr/local/share/applications/droiddesk-camera.desktop <<'CAMERA'
+[Desktop Entry]
+Type=Application
+Name=Phone Camera
+Exec=/usr/local/bin/droiddesk-video camera --preview
+Icon=camera-web
+Categories=AudioVideo;Video;
+CAMERA
+update-desktop-database /usr/local/share/applications || true
 # Use the same sample rate at the browser, Pulse server, pipe and AudioTrack.
 install -d -m 755 /etc/pulse/daemon.conf.d
 cat > /etc/pulse/daemon.conf.d/60-drioddesk.conf <<'PULSE'

@@ -25,6 +25,8 @@ If GNOME closes on its own in PRoot, open **Settings → PRoot process limits**.
 - **Windows** — Use the app’s title bar to restore a window, then drag it to move. With a physical keyboard, Alt + F10 toggles maximize.
 - **Keyboard** — Tap the keyboard button to type. With chroot or Droidspaces, turn on **Exclusive keyboard** to send USB or Bluetooth keyboard shortcuts to GNOME. Leave Desktop to hand it back to Android.
 - **Steam** — Turn on **Install Steam ARM64** in Settings and restart GNOME. Open Steam from the drawer to finish the download. Steam uses mouse-style taps so the touch keyboard stays out of the way.
+- **Video** — Open a local file in **DroidDesk Player** for Android playback. **Export Video** uses the phone’s hardware H.264 encoder on supported devices.
+- **Sound and camera** — Link the phone’s volume buttons to GNOME, or share a microphone or front or rear camera under **Media & hardware**. [Media guide](docs/setup.md#media-and-hardware)
 - **Droidspaces** — Check support under **Settings → Runtime**. Open **Droidspaces options** for GPU passthrough, USB accessories, Bluetooth pairing, keyring unlock and resource limits. [Custom kernel guide](https://github.com/ravindu644/Droidspaces-OSS/blob/main/Documentation/Kernel-Configuration.md)
 
 ## Updating
@@ -47,7 +49,7 @@ Chromium and Electron apps now use the GPU when the desktop passes its graphics 
 
 **Does it play games?**
 
-Yes. Port of Call and SOS OPS! ran on the test phone. Steam ARM64 is optional and still experimental. Your mileage will vary by game.
+Yes. Port of Call and SOS OPS! ran on the test phone. Pacify reached its main menu at native resolution. Steam ARM64 is optional and still experimental. Try **High performance** in chroot or Droidspaces if Big Picture feels slow.
 
 **Will it work on my phone?**
 

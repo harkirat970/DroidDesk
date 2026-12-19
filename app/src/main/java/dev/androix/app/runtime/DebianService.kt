@@ -34,6 +34,7 @@ class DebianService : Service() {
     private var proot = false
     private var container = false
     private var audio: AudioBridge? = null
+    private var media: MediaBridge? = null
     private var pidNamespace = true
     private var removing = false
 
@@ -176,6 +177,8 @@ class DebianService : Service() {
                 RuntimeStore.log(message)
                 RuntimeStore.change { it.copy(stage = if (cancelled.get()) "Stopped" else "Needs attention", error = if (cancelled.get()) null else message) }
             } finally {
+                media?.close()
+                media = null
                 withContext(NonCancellable) { audio?.stop(); audio = null }
                 X11Runtime.stop(this@DebianService)
                 if (!removing) {
@@ -219,7 +222,7 @@ class DebianService : Service() {
 
     private suspend fun prepareControl(resolution: String) {
         Os.chmod(control.path, 493)
-        for (name in listOf("namespace.sh", "network.sh", "devices.sh", "performance.py", "package-agent.py", "software.py", "launchers.py", "window_fit.py", "electron.py", "workspace.sh", "preferences.sh", "configure.sh", "apps.sh", "media.sh", "steam-client.sh", "steam-install.py", "proton.py", "shell.sh", "terminal.py", "app-grid.js", "account.sh", "gpu.sh", "driver-import.sh", "hardware.py", "arm32.sh", "graphics.sh", "audio.sh", "container.sh", "container-watchdog.sh", "droidspaces.sh", "desktop.sh", "user-desktop.sh", "gnome-session.sh", "gnome-ready.sh", "unlock-keyring.py", "keyboard-grab.py", "proot-session.sh", "vm.sh")) {
+        for (name in listOf("namespace.sh", "network.sh", "devices.sh", "performance.py", "package-agent.py", "software.py", "launchers.py", "window_fit.py", "electron.py", "workspace.sh", "preferences.sh", "configure.sh", "apps.sh", "media.sh", "steam-client.sh", "steam-install.py", "proton.py", "shell.sh", "terminal.py", "app-grid.js", "account.sh", "gpu.sh", "driver-import.sh", "hardware.py", "arm32.sh", "graphics.sh", "audio.sh", "video.py", "container.sh", "container-watchdog.sh", "droidspaces.sh", "desktop.sh", "user-desktop.sh", "gnome-session.sh", "gnome-ready.sh", "unlock-keyring.py", "keyboard-grab.py", "proot-session.sh", "vm.sh")) {
             // Android's shell does not accept CRLF from Windows checkouts.
             val script = assets.open("runtime/$name").bufferedReader().use { it.readText() }
             File(control, name).writeText(script.replace("\r\n", "\n"))
@@ -403,6 +406,10 @@ class DebianService : Service() {
             Os.chmod(pipe.path, 438)
             audio = AudioBridge(this, control).also { it.start(scope) }
         }
+        runCatching {
+            media = MediaBridge(this, control, rooted = !proot)
+            media!!.start()
+        }.onFailure { RuntimeStore.log("Android media bridge unavailable · " + it.javaClass.simpleName) }
         RuntimeStore.change { it.copy(stage = "Starting GNOME", desktop = false) }
         val secret = if (proot) null else runCatching { KeyringVault.forMode(container).read(this) }
             .onFailure { RuntimeStore.log("Keyring password unavailable. Unlock the phone or update Settings.") }.getOrNull()

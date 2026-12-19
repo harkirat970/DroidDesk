@@ -61,7 +61,7 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onStart() { super.onStart(); RuntimeStore.visible = true }
-    override fun onStop() { RuntimeStore.visible = false; super.onStop() }
+    override fun onStop() { RuntimeStore.visible = false; DesktopMedia.stopSharing(); super.onStop() }
     private var desktopExitRequest by mutableIntStateOf(0)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,6 +107,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var refresh by remember { mutableIntStateOf(prefs.getInt("refresh", 0).takeIf { it in rates } ?: 0) }
     var zoom by remember { mutableIntStateOf(prefs.getInt("zoom", 100).takeIf { it in DesktopResolution.scales } ?: 100) }
     var sound by remember { mutableStateOf(prefs.getBoolean("audio", true)) }
+    var linkedVolume by remember { mutableStateOf(prefs.getBoolean("linkedVolume", true)) }
     var directTouch by remember { mutableStateOf(prefs.getBoolean("directTouch", true)) }
     var debianKeyboard by remember { mutableStateOf(prefs.getBoolean("debianKeyboard", false)) }
     var captureKeyboard by remember { mutableStateOf(prefs.getBoolean("captureKeyboard", false)) }
@@ -166,6 +167,12 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var mirrorError by remember { mutableStateOf<String?>(null) }
     var notificationInfo by remember { mutableStateOf<String?>(null) }
     val runtime by RuntimeStore.state.collectAsStateWithLifecycle()
+    DisposableEffect(runtime.desktop, linkedVolume, sound) {
+        val activity = context as ComponentActivity
+        if (runtime.desktop && sound && linkedVolume)
+            activity.volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+        onDispose { activity.volumeControlStream = android.media.AudioManager.USE_DEFAULT_STREAM_TYPE }
+    }
     LaunchedEffect(runtime.installed, runtime.busy, runtime.username) {
         if (!runtime.busy) unlockKeyring = vault.saved(context)
         if (runtime.installed && !runtime.busy && runtime.username == null && runtime.error == null) accountSheet = true
@@ -177,6 +184,10 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     val performanceKey = if (runtimeMode == "DROIDSPACES") "containerPerformance" else "performance"
     var performance by remember(performanceKey) { mutableStateOf(prefs.getBoolean(performanceKey, false)) }
     var devicesSheet by rememberSaveable { mutableStateOf(false) }
+    var hardwareSheet by remember { mutableStateOf(false) }
+    val video by DesktopMedia.playing.collectAsStateWithLifecycle()
+    video?.let { GuestPlayer(it) }
+    if (hardwareSheet) MediaOptions(runtime.desktop, sound) { hardwareSheet = false }
     val activeRate = if (performance && runtimeMode != "PROOT") rates.maxOrNull() ?: refresh else refresh
     val pending = remember { mutableStateOf<(() -> Unit)?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -270,6 +281,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                         Column(Modifier.fillMaxSize().padding(bottom = if (immersive) 0.dp else dockPadding)) {
                             if (!immersive) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (runtime.nativeDisplay) IconButton(onClick = { displaySheet = true }) { Icon(Icons.Rounded.Tune, "Display settings") }
+                                IconButton(onClick = { hardwareSheet = true }) { Icon(Icons.Rounded.Videocam, "Media and hardware") }
                                 Spacer(Modifier.weight(1f))
                                 if (runtime.nativeDisplay) IconButton(onClick = { keyboardRequest++ }) { Icon(Icons.Rounded.Keyboard, "Desktop keyboard") }
                                 IconButton(onClick = { mirrorError = null; mirrorSheet = true }) { Icon(Icons.Rounded.Cast, "Mirror desktop") }
@@ -367,6 +379,11 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                 Label("INPUT & MEDIA")
                                 SettingsGroup {
                                     SettingsSwitch(Icons.Rounded.VolumeUp, "Desktop sound", "Applies next session", sound) { if (!runtime.busy) { sound = it; prefs.edit().putBoolean("audio", it).apply() } }
+                                    if (sound) SettingsSwitch(Icons.Rounded.VolumeDown, "Link media volume", "Sync GNOME and Android while visible. Uses root if needed in rooted sessions.", linkedVolume) {
+                                        linkedVolume = it
+                                        prefs.edit().putBoolean("linkedVolume", it).apply()
+                                    }
+                                    SettingsRow(Icons.Rounded.Videocam, "Media & hardware", "Video playback, camera and microphone") { hardwareSheet = true }
                                     SettingsSwitch(Icons.Rounded.TouchApp, "Direct touch", "Three fingers · up for Activities, across for workspaces", directTouch) { directTouch = it; prefs.edit().putBoolean("directTouch", it).apply() }
                                     SettingsSwitch(Icons.Rounded.Keyboard, "Debian on-screen keyboard", "Applies next session", debianKeyboard) { if (!runtime.busy) { debianKeyboard = it; prefs.edit().putBoolean("debianKeyboard", it).apply() } }
                                     SettingsSwitch(Icons.Rounded.Keyboard, "Capture external keyboard", "Send keys to the desktop. Android keeps system shortcuts.", captureKeyboard) {
@@ -602,6 +619,10 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         if (containerOptions) AlertDialog(onDismissRequest = { containerOptions = false },
             title = { Text("Droidspaces") }, text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SettingsRow(Icons.Rounded.Videocam, "Camera & microphone", "Share while DroidDesk is visible") {
+                        containerOptions = false
+                        hardwareSheet = true
+                    }
                     SettingsRow(Icons.Rounded.Usb, "USB passthrough", "Choose an accessory or gamepad") {
                         containerOptions = false
                         devicesSheet = true

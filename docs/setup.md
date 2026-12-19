@@ -63,7 +63,28 @@ GNOME attempts GPU rendering by default. Supported ARM64 KGSL sessions install a
 
 Settings → GPU drivers & repositories supports local Linux ARM64 `.so`/ZIP imports, GitHub release downloads, SHA-256 review, and restoring the previous driver. Android/bionic-only and newer-glibc libraries are rejected; ABI validation does not guarantee GPU compatibility. A separate hardware inventory preserves Android's reported physical CPU/GPU names and the actual Mesa renderer instead of confusing the two.
 
-Desktop sound sends PulseAudio stereo PCM through a private FIFO to Android AudioTrack, respecting audio focus. No microphone or network audio listener is used. VLC and common media codecs are installed. Settings has optional text clipboard sharing, direct multitouch, and GNOME's own on-screen keyboard (next session); the toolbar keyboard opens Android's input method. GTK follows the GNOME monitor scale. On first start the desktop enables animations once, including on upgrades from the old disabled preset. Later changes in GNOME Accessibility are preserved.
+Settings has optional text clipboard sharing, direct multitouch and GNOME's own on-screen keyboard (next session). The toolbar keyboard opens Android's input method. GTK follows the GNOME monitor scale. On first start the desktop enables animations once, including on upgrades from the old disabled preset. Later changes in GNOME Accessibility are preserved.
+
+## Media and hardware
+
+New installs include the media tools. To update, stop Debian, install the APK over your current copy and start GNOME. The launchers and session scripts refresh on startup without replacing your home folder. If dependencies are missing, run **Media & game libraries** in Settings.
+
+* **DroidDesk Player** reads local Debian videos through Android’s player. Codec support depends on the phone. Try VLC for other formats.
+* **Export Video** makes a new H.264 MP4 with the first audio track when present. FFmpeg prepares the frames and Android encodes them. This requires a hardware encoder that accepts NV12 at the chosen size and frame rate. These tools do not add VA-API support to Chrome or accelerate every video call.
+* **Link media volume** syncs GNOME’s output slider and Android media volume while DroidDesk is visible. Android sets the starting level. If the phone ignores the app’s slider, chroot and Droidspaces can use Android’s media volume command through root. PRoot uses the standard Android audio API only. Turn the link off for independent controls.
+* In **Media & hardware**, allow the microphone to expose the PulseAudio input `droiddesk_mic`. Choose Front or Rear and open **Phone Camera** to preview an MJPEG stream. Apps that require a V4L2 webcam cannot use that stream directly.
+
+Both inputs start off. Sharing requires Android permission and gives programs running in your Debian session access until you turn it off, leave the app or stop the desktop. Media commands use a session token over phone-local loopback. Desktop sound goes through a private pipe to Android AudioTrack.
+
+From a Debian terminal, these examples export a file, record ten seconds of silent desktop video and encode raw frames for a pipeline. Use a new output filename each time.
+
+```sh
+droiddesk-video export input.mp4 output.mp4 --fps 30
+droiddesk-video record desktop.mp4 --seconds 10
+ffmpeg -i input.mp4 -vf 'fps=30,scale=1280:720,format=nv12' -f rawvideo - | droiddesk-video encode 1280x720 --fps 30 > stream.h264
+```
+
+**High performance** in chroot and Droidspaces prioritizes desktop, game rendering and audio threads when the kernel allows it. For Steam ARM64 it lets the web interface use the cores already available to Steam when Valve’s default CPU mask limits them. Steam’s web interface still uses software composition for stability. Games use their own rendering path.
 
 ### Display and input
 
