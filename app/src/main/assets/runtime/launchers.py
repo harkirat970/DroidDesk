@@ -51,6 +51,22 @@ def electron_command(path, binary):
     return runner + (binary if binary.strip('"').startswith('/') else str(path))
 
 
+def browser_graphics():
+    flags = graphics()
+    features = []
+    if os.environ.get('DROIDDESK_PIPEWIRE') == '1':
+        features.append('WebRtcPipeWireCamera')
+    if os.environ.get('DROIDDESK_VA_DRM') == '1' and flags == vulkan_flags:
+        features.append('AcceleratedVideoEncoder')
+        flags += ' --hardware-video-device-path=/dev/dri/renderD128'
+    if features:
+        if '--enable-features=Vulkan' in flags:
+            flags = flags.replace('--enable-features=Vulkan', '--enable-features=Vulkan,' + ','.join(features))
+        else:
+            flags += ' --enable-features=' + ','.join(features)
+    return flags
+
+
 def transform(line):
     if not line.startswith('Exec=') or '--disable-gpu' in line or '--use-angle=' in line:
         return line
@@ -86,7 +102,7 @@ def transform(line):
         packaged = Path('/usr/bin') / path.name
         if packaged.is_file():
             binary = str(packaged)
-        return 'Exec=/usr/bin/env PULSE_LATENCY_MSEC=80 ' + binary + graphics() + ' --audio-buffer-size=2048' + rest
+        return 'Exec=/usr/bin/env PULSE_LATENCY_MSEC=80 ' + binary + browser_graphics() + ' --audio-buffer-size=2048' + rest
     if path.name.lower() not in known and not ((base / 'resources.pak').exists() and
             ((base / 'chrome-sandbox').exists() or (base / 'resources/app.asar').exists())):
         return line
@@ -117,7 +133,10 @@ def local_browser(line):
         return line
     binary, args = match.groups()
     args = args or ''
-    for previous in (vulkan_flags, readback_flags):
+    for previous in (vulkan_flags.replace('=Vulkan', '=Vulkan,WebRtcPipeWireCamera,AcceleratedVideoEncoder') + ' --hardware-video-device-path=/dev/dri/renderD128',
+                     vulkan_flags.replace('=Vulkan', '=Vulkan,AcceleratedVideoEncoder') + ' --hardware-video-device-path=/dev/dri/renderD128',
+                     vulkan_flags.replace('=Vulkan', '=Vulkan,WebRtcPipeWireCamera'),
+                     readback_flags + ' --enable-features=WebRtcPipeWireCamera', vulkan_flags, readback_flags):
         if args.startswith(previous):
             args = args[len(previous):]
             break
@@ -126,7 +145,7 @@ def local_browser(line):
     args = re.sub(r' (?:--enable-zero-copy|--ignore-gpu-blocklist|--enable-gpu-rasterization|--use-gl=angle|--use-angle=gl)(?= |$)', '', args)
     if os.environ.get('ANDROIX_GPU_ACTIVE') != '1':
         return 'Exec=' + binary + args
-    return 'Exec=' + binary + graphics() + args
+    return 'Exec=' + binary + browser_graphics() + args
 
 
 def browser_shortcuts(folder):

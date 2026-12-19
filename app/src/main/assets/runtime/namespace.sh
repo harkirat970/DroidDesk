@@ -10,7 +10,7 @@ MODE=${4:-pid}
 if [ "$MODE" = pid ]; then
     [ "$$" = 1 ] || { echo 'PID namespace unavailable; refusing to mount.'; exit 71; }
 elif [ "$MODE" != mount ]; then exit 71; fi
-case "$ACTION" in configure|apps|media|account|gpu|driver-import|arm32|container|desktop|shell|vm) ;; *) exit 72;; esac
+case "$ACTION" in configure|apps|media|account|gpu|driver-import|arm32|container|desktop|shell|vm|anland) ;; *) exit 72;; esac
 if [ "$ACTION" = vm ]; then
     [ -c /dev/kvm ] || { echo 'KVM is unavailable on this kernel. Use Chroot or PRoot.'; exit 73; }
 fi
@@ -66,6 +66,29 @@ elif [ "$ACTION" != configure ]; then
 fi
 mkdir -p "$ROOT/proc" "$ROOT/dev" "$ROOT/run" "$ROOT/tmp"
 mount -t proc proc "$ROOT/proc"
+if [ "$ACTION" = anland ]; then
+    # libdrm follows /sys/dev/char to discover the render node's bus.
+    # Mirror just that node's metadata, never the writable host sysfs.
+    mount -t tmpfs -o mode=755,nosuid,nodev,noexec tmpfs "$ROOT/sys"
+    RENDER=$(readlink -f /sys/class/drm/renderD128)
+    case "$RENDER" in /sys/devices/*/drm/renderD128) ;; *) echo 'DRM render node unavailable'; exit 77;; esac
+    GPU=${RENDER%/drm/renderD128}
+    ID=$(cat "$RENDER/dev")
+    mkdir -p "$ROOT$RENDER" "$ROOT/sys/dev/char" "$ROOT/sys/class/drm" "$ROOT/sys/bus/platform/drivers"
+    ln -s "$RENDER" "$ROOT/sys/dev/char/$ID"
+    ln -s "$RENDER" "$ROOT/sys/class/drm/renderD128"
+    ln -s "$GPU" "$ROOT$RENDER/device"
+    ln -s /sys/class/drm "$ROOT$RENDER/subsystem"
+    ln -s /sys/bus/platform "$ROOT$GPU/subsystem"
+    if [ -L "$GPU/driver" ]; then
+        DRIVER=$(readlink -f "$GPU/driver")
+        mkdir -p "$ROOT/sys/bus/platform/drivers/${DRIVER##*/}"
+        ln -s "/sys/bus/platform/drivers/${DRIVER##*/}" "$ROOT$GPU/driver"
+    fi
+    for info in "$RENDER/dev" "$RENDER/uevent" "$GPU/uevent" "$GPU/modalias"; do
+        cat "$info" > "$ROOT$info" || true
+    done
+fi
 # Read-only CPU topology/frequency inventory for lscpu and system monitors.
 # Bind-remount flags use mount(2), avoiding Toybox's remount autodetection.
 if [ -d /sys/devices/system/cpu ] && [ -x "$ROOT/usr/bin/python3" ]; then
@@ -114,6 +137,11 @@ if [ "$(cat "$CONTROL/graphics" 2>/dev/null)" = auto ] && [ -c /dev/kgsl-3d0 ]; 
     copy_device /dev/kgsl-3d0 "$ROOT/dev/kgsl-3d0" || echo 'Adreno access unavailable; using software rendering.'
 fi
 mkdir -p "$ROOT/dev/pts" "$ROOT/dev/shm"
+if [ "$ACTION" = anland ] && [ -c /dev/dma_heap/system ]; then
+    mkdir -p "$ROOT/dev/dma_heap"
+    copy_device /dev/dma_heap/system "$ROOT/dev/dma_heap/system"
+    chmod 444 "$ROOT/dev/dma_heap/system"
+fi
 mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts "$ROOT/dev/pts"
 ln -s pts/ptmx "$ROOT/dev/ptmx"
 ln -s /proc/self/fd "$ROOT/dev/fd"
@@ -122,6 +150,20 @@ ln -s /proc/self/fd/1 "$ROOT/dev/stdout"
 ln -s /proc/self/fd/2 "$ROOT/dev/stderr"
 mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$ROOT/dev/shm"
 mount -t tmpfs -o mode=755,nosuid,nodev tmpfs "$ROOT/run"
+if [ "$ACTION" = anland ]; then
+    SOCKET=/data/local/tmp/display_daemon.sock
+    [ -S "$SOCKET" ] && grep -Fq " $SOCKET" /proc/net/unix || { echo 'Start anland-daemon or reboot after installing its module.'; exit 77; }
+    touch "$ROOT/run/display.sock"
+    # Toybox assumes a loop image when the source is a socket. Use the
+    # mount syscall, with a directory FD held only by the mount helper.
+    chroot "$ROOT" /usr/bin/python3 -I -c '
+import ctypes, os
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.mount(b"/proc/self/fd/7/display_daemon.sock", b"/run/display.sock", None, 4096, None):
+    raise OSError(ctypes.get_errno(), "Cannot attach Anland socket")
+' 7</data/local/tmp
+    echo "ANDROIX_ANLAND_SOCKET=$SOCKET"
+fi
 if [ "$ACTION" = vm ]; then
     touch "$ROOT/run/guest.qcow2"
     mount -o bind "$CONTROL/../vm/guest.qcow2" "$ROOT/run/guest.qcow2"
@@ -161,7 +203,12 @@ if [ "$ACTION" = configure ]; then
     chown 0:0 "$ROOT"
 fi
 exec 3<&0
-chroot "$ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/bash /run/androix/network.sh </dev/null 3<&-
+if [ "$ACTION" = anland ]; then
+    # This image already assigns Android GID 3003 to aid_inet.
+    chroot "$ROOT" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash -ec 'rm -f /etc/resolv.conf; install -m 644 /run/androix/resolv.conf /etc/resolv.conf; usermod -aG aid_inet _apt' </dev/null 3<&-
+else
+    chroot "$ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/bash /run/androix/network.sh </dev/null 3<&-
+fi
 chroot "$ROOT" /usr/bin/env -i HOME=/root USER=root LOGNAME=root \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     TERM=xterm-256color LANG=C.UTF-8 /bin/bash "/run/androix/$ACTION.sh" <&3 3<&- &

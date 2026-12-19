@@ -14,6 +14,8 @@ data class RuntimeState(
     val sessionResolution: String = "1280x720",
     val shellReady: Boolean = false, val steamStatus: String = "", val steamFocus: Boolean = false,
     val removing: Boolean = false, val removable: Boolean = false,
+    val waylandInstalled: Boolean = false, val waylandRemovable: Boolean = false,
+    val anlandSocket: String? = null,
 )
 
 object RuntimeStore {
@@ -27,6 +29,8 @@ object RuntimeStore {
     fun refresh(context: Context) {
         val dir = directory(context)
         mutable.update { it.copy(installed = File(dir, "installed").exists(),
+            waylandInstalled = File(Anland.directory(context), "installed").isFile,
+            waylandRemovable = hasInstallation(Anland.directory(context)),
             removable = hasInstallation(dir),
             username = File(dir, "rootfs/etc/androix-user").takeIf(File::isFile)?.readText()?.trim(),
             gpuInstalled = File(dir, "rootfs/opt/androix-gpu/turnip-v1").isFile) }

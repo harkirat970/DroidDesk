@@ -38,8 +38,15 @@ fi
 if "$ENGINE" --name="$NAME" pid 2>/dev/null | grep -Eq '^[0-9]+$'; then
     echo 'DroidDesk container is already running. Stop it in Droidspaces first.'; exit 73
 fi
-SOCKET=$(cat "$CONTROL/x11-socket-dir")
-[ -S "$SOCKET/X0" ] || { echo 'Embedded display socket is unavailable.'; exit 74; }
+BINDS="$CONTROL:/run/androix"
+ANLAND=0
+case "$NAME" in
+    *-wayland) ANLAND=1 ;;
+    *)
+        SOCKET=$(cat "$CONTROL/x11-socket-dir")
+        [ -S "$SOCKET/X0" ] || { echo 'Embedded display socket is unavailable.'; exit 74; }
+        BINDS="$BINDS,$SOCKET:/tmp/.X11-unix:ro" ;;
+esac
 # Only pass nodes for Android-approved accessories. The source lives on a
 # private, executable-device tmpfs, never on Android's nodev data partition.
 BRIDGE="$CONTROL/../container-devices"
@@ -61,13 +68,13 @@ refresh_accessories() (
 )
 DEVICES=$(cat "$CONTROL/devices")
 refresh_accessories || echo 'Some USB or controller devices are unavailable.'
-BINDS="$CONTROL:/run/androix,$SOCKET:/tmp/.X11-unix:ro"
 for part in dev/input dev/bus/usb run/udev/data; do
     BINDS="$BINDS,$BRIDGE/$part:/$part:ro"
 done
 printf 'name=%s\nrootfs_path=%s\nnet_mode=host\nselinux_permissive=0\nenable_hw_access=0\nenable_gpu_mode=%s\nbind_mounts=%s\n' \
     "$NAME" "$ROOT" "$([ "$(cat "$CONTROL/graphics")" = auto ] && echo 1 || echo 0)" "$BINDS" > "$CONFIG"
 chmod 600 "$CONFIG"
+if [ "$ANLAND" = 1 ]; then printf 'enable_anland=1\n' >> "$CONFIG"; fi
 DNS=$(sed -n 's/^nameserver //p' "$CONTROL/resolv.conf" | tr '\n' ',' | sed 's/,$//')
 printf 'dns_servers=%s\n' "$DNS" >> "$CONFIG"
 MEMORY=$(cat "$CONTROL/container-memory" 2>/dev/null || echo 0)
@@ -83,6 +90,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 OWNED=1
+if [ "$ANLAND" = 1 ]; then
+    # Use a temporary mount only in the private supervisor namespace.
+    mkdir -p "$ROOT/run/androix"
+    /system/bin/toybox mount -o bind "$CONTROL" "$ROOT/run/androix"
+    chroot "$ROOT" /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash /run/androix/anland-setup.sh
+    /system/bin/toybox umount "$ROOT/run/androix"
+fi
 "$ENGINE" --config="$CONFIG" start
 INIT=$("$ENGINE" --name="$NAME" pid)
 case "$INIT" in ''|*[!0-9]*) echo 'Droidspaces did not report its init PID.'; exit 74;; esac
@@ -94,7 +108,16 @@ echo 'Droidspaces container started; waiting for Debian login services.'
 prepare_container "$@" </dev/null
 # Droidspaces can export en_US.UTF-8 even when the minimal Debian image only
 # provides C.UTF-8. The terminal server inherits the bus locale at startup.
-"$ENGINE" --name="$NAME" run /usr/bin/env ANDROIX_CONTAINER=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 /bin/bash /run/androix/desktop.sh <&0 &
+if [ "$ANLAND" = 1 ]; then
+    SOCKET=$("$ENGINE" --name="$NAME" --json info | sed -n 's/.*"anland_sock" *: *"\([^"]*\)".*/\1/p')
+    case "$SOCKET" in /data/local/tmp/anland-*.sock|/data/local/Droidspaces/Net/anland-*.sock) ;; *) echo 'Missing Anland socket.'; exit 77;; esac
+    [ -S "$SOCKET" ] && [ "$SOCKET" -ef "$KEYBOARD_ROOT/run/display.sock" ] || { echo 'Anland broker unavailable.'; exit 77; }
+    echo "ANDROIX_ANLAND_SOCKET=$SOCKET"
+    SESSION=anland
+else
+    SESSION=desktop
+fi
+"$ENGINE" --name="$NAME" run /usr/bin/env ANDROIX_CONTAINER=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 /bin/bash "/run/androix/$SESSION.sh" <&0 &
 CHILD=$!
 exec </dev/null
 # Count missed service updates while the guest is awake. Time spent in

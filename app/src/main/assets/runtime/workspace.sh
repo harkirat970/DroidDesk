@@ -6,6 +6,9 @@ umask 022
 # component list turns their absence into the unrecoverable-session screen.
 install -d -m 755 /usr/local/share/gnome-session/sessions
 install -d -m 755 /usr/local/share/applications
+if grep -qx 'Exec=/usr/local/bin/droiddesk-video youtube' /usr/local/share/applications/droiddesk-youtube.desktop 2>/dev/null; then
+    rm -f /usr/local/share/applications/droiddesk-youtube.desktop
+fi
 install -D -m 755 /run/androix/video.py /usr/local/bin/droiddesk-video
 cat > /usr/local/share/applications/droiddesk-player.desktop <<'PLAYER'
 [Desktop Entry]

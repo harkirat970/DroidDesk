@@ -37,6 +37,7 @@ class DebianService : Service() {
     private var media: MediaBridge? = null
     private var pidNamespace = true
     private var removing = false
+    private var wayland = false
 
     override fun onBind(intent: Intent?) = null
     override fun onCreate() {
@@ -53,14 +54,22 @@ class DebianService : Service() {
         val action = intent?.action ?: return START_NOT_STICKY
         if (action == STOP) { requestStop(); if (job?.isActive != true) stopSelf(); return START_NOT_STICKY }
         if (job?.isActive == true) return START_NOT_STICKY
-        if (action !in listOf(INSTALL, START, SHELL, VM, ACCOUNT, MEDIA, GPU, ARM32, DRIVER_IMPORT, DRIVER_RESTORE, REMOVE)) { stopSelf(); return START_NOT_STICKY }
-        removing = action == REMOVE
+        wayland = action in listOf(INSTALL13, START13, PASSWORD13, REMOVE13)
+        if (!wayland && action !in listOf(INSTALL, START, SHELL, VM, ACCOUNT, MEDIA, GPU, ARM32, DRIVER_IMPORT, DRIVER_RESTORE, REMOVE)) { stopSelf(); return START_NOT_STICKY }
+        proot = RuntimeStore.mode(this) == "PROOT"
+        container = RuntimeStore.mode(this) == "DROIDSPACES"
+        if (wayland && proot) { stopSelf(); return START_NOT_STICKY }
+        removing = action == REMOVE || action == REMOVE13
         if (removing && (intent.getStringExtra("confirmedMode") != RuntimeStore.mode(this) ||
-                directory != RuntimeStore.directory(this) || RuntimeStore.state.value.busy)) {
+                RuntimeStore.state.value.busy)) {
             stopSelf()
             return START_NOT_STICKY
         }
         if (action == VM) { proot = false; container = false; directory = File(noBackupFilesDir, "debian"); control = File(directory, "control").apply { mkdirs() } }
+        if (action != VM) {
+            directory = if (wayland) Anland.directory(this) else RuntimeStore.directory(this)
+            control = File(directory, "control").apply { mkdirs() }
+        }
         val password = intent.getStringExtra("password").orEmpty()
         val username = intent.getStringExtra("username").orEmpty()
         intent.removeExtra("password")
@@ -81,18 +90,19 @@ class DebianService : Service() {
             proot -> "Starting PRoot"
             else -> "Requesting root access"
         }
-        RuntimeStore.change { it.copy(busy = true, removing = removing, error = null, log = "", nativeDisplay = action != VM, stage = stage, progress = null) }
+        RuntimeStore.change { it.copy(busy = true, removing = removing, error = null, log = "", anlandSocket = null, nativeDisplay = action != VM && !wayland, stage = stage, progress = null) }
         RuntimeStore.change { it.copy(sessionResolution = resolution) }
         val notification = notification(when (action) {
-            INSTALL -> "Installing Debian + GNOME"
+            INSTALL, INSTALL13 -> "Installing Debian + GNOME"
+            START13 -> "Debian 13 · Anland"
             REMOVE -> stage
             SHELL -> "Debian shell"
             else -> "Debian workspace"
         })
         if (Build.VERSION.SDK_INT >= 34) startForeground(7, notification,
-            if (action == INSTALL) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            if (action == INSTALL || action == INSTALL13) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(7, notification)
-        if (action in listOf(INSTALL, MEDIA, GPU, ARM32, ACCOUNT, REMOVE)) wake = (getSystemService(POWER_SERVICE) as PowerManager)
+        if (action in listOf(INSTALL, INSTALL13, MEDIA, GPU, ARM32, ACCOUNT, REMOVE, REMOVE13)) wake = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DroidDesk:Debian").apply { acquire(6 * 60 * 60 * 1000L) }
         job = scope.launch {
             try {
@@ -113,6 +123,38 @@ class DebianService : Service() {
                     }
                 }
                 prepareControl(resolution)
+                if (wayland) {
+                    if (action != START13) {
+                        if (action == INSTALL13) {
+                            val tools = ShellRunner.run("test -x /data/local/Droidspaces/bin/busybox || test -x " +
+                                shellQuote(File(noBackupFilesDir, "debian/rootfs/usr/bin/xz").path), filesDir, true)
+                            check(tools.exitCode == 0) { "Install Droidspaces or rooted Debian 12 first for the XZ extraction tools." }
+                        }
+                        Anland.configure(this@DebianService, action == INSTALL13, username, password, cancelled::get)
+                    } else {
+                        check(File(directory, "installed").isFile) { "Install Debian 13 in Settings first." }
+                        Anland.problem(this@DebianService, container)?.let { error(it) }
+                        if (container) {
+                            val support = DroidspacesRuntime.probe(this@DebianService)
+                            check(support.available) { support.detail }
+                            check(File(control, "graphics").readText() == "auto") { "Enable GPU passthrough in Droidspaces options." }
+                        }
+                        RuntimeStore.change { it.copy(stage = "Starting Anland") }
+                        val request = getSharedPreferences("androix", MODE_PRIVATE).getInt("waylandHz", 0)
+                        if (request > 0) RuntimeStore.log("Anland requested $request Hz. Check the current rate in GNOME Displays.")
+                        val helper = if (request in 60..240) {
+                            val args = listOf("/system/bin/sh", File(control, "anland-rate.sh").path, control.path, request.toString())
+                            ProcessBuilder("su", "-c", "exec " + args.joinToString(" ", transform = ::shellQuote)).start()
+                        } else null
+                        try {
+                            runGuest("desktop")
+                        } finally {
+                            File(control, "stop").writeText("stop")
+                            helper?.waitFor(4, TimeUnit.SECONDS)
+                        }
+                    }
+                    return@launch
+                }
                 if (action == START || action == SHELL) {
                     for (name in listOf("terminal.in", "terminal.out")) {
                         val pipe = File(control, name)
@@ -186,7 +228,7 @@ class DebianService : Service() {
                     File(control, "xauthority").delete()
                     File(directory, "last.log").writeText(RuntimeStore.state.value.log)
                 }
-                if (removing || action == INSTALL) RuntimeStore.refresh(this@DebianService)
+                if (removing || action == INSTALL || wayland) RuntimeStore.refresh(this@DebianService)
                 wake?.let { if (it.isHeld) it.release() }; wake = null
                 // Publish idle on the service thread after cleanup. A new action
                 // must not observe idle while the previous job still rejects it.
@@ -194,7 +236,7 @@ class DebianService : Service() {
                     job = null
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf(startId)
-                    RuntimeStore.change { it.copy(busy = false, removing = false, desktop = false, shellReady = false, steamFocus = false, progress = null) }
+                    RuntimeStore.change { it.copy(busy = false, removing = false, desktop = false, anlandSocket = null, shellReady = false, steamFocus = false, progress = null) }
                 }
             }
         }
@@ -202,7 +244,7 @@ class DebianService : Service() {
     }
 
     private fun deleteInstallation() {
-        val name = if (proot) "debian-proot" else "debian"
+        val name = if (wayland) "debian13" else if (proot) "debian-proot" else "debian"
         check(directory == File(noBackupFilesDir, name) && directory.absoluteFile == directory.canonicalFile &&
             RuntimeStore.hasInstallation(directory)) { "Check the selected installation and retry." }
         val args = listOf("/system/bin/sh", "-s", "--", directory.path, name)
@@ -217,12 +259,18 @@ class DebianService : Service() {
         check(process.waitFor() == 0 && !RuntimeStore.hasInstallation(directory)) {
             output.trim().ifEmpty { "Deletion incomplete. Check permissions and retry." }
         }
+        if (wayland) return
         if (proot) ProotSession.clearRun(cacheDir) else KeyringVault.entries.forEach { it.forget(this) }
     }
 
     private suspend fun prepareControl(resolution: String) {
         Os.chmod(control.path, 493)
-        for (name in listOf("namespace.sh", "network.sh", "devices.sh", "performance.py", "package-agent.py", "software.py", "launchers.py", "window_fit.py", "electron.py", "workspace.sh", "preferences.sh", "configure.sh", "apps.sh", "media.sh", "steam-client.sh", "steam-install.py", "proton.py", "shell.sh", "terminal.py", "app-grid.js", "account.sh", "gpu.sh", "driver-import.sh", "hardware.py", "arm32.sh", "graphics.sh", "audio.sh", "video.py", "container.sh", "container-watchdog.sh", "droidspaces.sh", "desktop.sh", "user-desktop.sh", "gnome-session.sh", "gnome-ready.sh", "unlock-keyring.py", "keyboard-grab.py", "proot-session.sh", "vm.sh")) {
+        if (wayland) for (name in listOf("anland-install.sh", "anland.sh", "anland-setup.sh", "anland-user.sh", "anland-scale.py", "grid48.js", "anland-rate.sh")) {
+            val script = assets.open("runtime/$name").bufferedReader().use { it.readText() }
+            File(control, name).writeText(script.replace("\r\n", "\n"))
+            Os.chmod(File(control, name).path, 493)
+        }
+        for (name in listOf("namespace.sh", "network.sh", "devices.sh", "performance.py", "package-agent.py", "software.py", "launchers.py", "window_fit.py", "electron.py", "workspace.sh", "preferences.sh", "configure.sh", "apps.sh", "media.sh", "steam-client.sh", "steam-install.py", "proton.py", "shell.sh", "terminal.py", "app-grid.js", "account.sh", "gpu.sh", "driver-import.sh", "hardware.py", "arm32.sh", "graphics.sh", "audio.sh", "video.py", "va_android.c", "video-acceleration.sh", "container.sh", "container-watchdog.sh", "droidspaces.sh", "desktop.sh", "user-desktop.sh", "gnome-session.sh", "gnome-ready.sh", "unlock-keyring.py", "keyboard-grab.py", "proot-session.sh", "vm.sh")) {
             // Android's shell does not accept CRLF from Windows checkouts.
             val script = assets.open("runtime/$name").bufferedReader().use { it.readText() }
             File(control, name).writeText(script.replace("\r\n", "\n"))
@@ -328,7 +376,7 @@ class DebianService : Service() {
         }
     }
     private fun prepareMedia(manual: Boolean = false) {
-        val marker = File(directory, "rootfs/usr/share/androix/media-v1")
+        val marker = File(directory, "rootfs/usr/share/androix/media-v3")
         val retry = File(directory, "media-retry")
         if (!manual && (marker.isFile || (retry.isFile && System.currentTimeMillis() - retry.lastModified() in 0L..86_400_000L))) return
         RuntimeStore.change { it.copy(stage = "Adding codecs and desktop libraries") }
@@ -424,9 +472,9 @@ class DebianService : Service() {
         File(control, "stop").delete()
         if (cancelled.get()) { File(control, "stop").writeText("stop"); error("Stopped") }
         val arguments = if (container && action == "desktop") listOf("/system/bin/unshare", "-m", "/system/bin/sh",
-            File(control, "droidspaces.sh").path, File(directory, "rootfs").path, control.path, "androix-${Process.myUid()}")
+            File(control, "droidspaces.sh").path, File(directory, "rootfs").path, control.path, "androix-${Process.myUid()}" + if (wayland) "-wayland" else "")
         else listOf("/system/bin/unshare", "-m") + (if (pidNamespace) listOf("-p", "-f") else emptyList()) +
-            listOf("/system/bin/sh", File(control, "namespace.sh").path, File(directory, "rootfs").path, control.path, action, if (pidNamespace) "pid" else "mount")
+            listOf("/system/bin/sh", File(control, "namespace.sh").path, File(directory, "rootfs").path, control.path, if (wayland) "anland" else action, if (pidNamespace) "pid" else "mount")
         val process = if (proot) ProotRuntime.builder(this, File(directory, "rootfs"), control, action).start()
             else ProcessBuilder("su", "-c", "exec " + arguments.joinToString(" ", transform = ::shellQuote)).redirectErrorStream(true).start()
         try { process.outputStream.use { if (input != null) it.write(input) } }
@@ -441,6 +489,13 @@ class DebianService : Service() {
                         return@forEach
                     }
                     RuntimeStore.log(line)
+                    if (wayland && line.startsWith("ANDROIX_ANLAND_SOCKET=") && !cancelled.get()) {
+                        val path = line.substringAfter('=')
+                        if (Anland.validSocket(path, container)) {
+                            completed.set(true)
+                            RuntimeStore.change { it.copy(desktop = true, anlandSocket = path, stage = "Open Anland to connect") }
+                        }
+                    }
                     if (line in listOf("ANDROIX_INSTALL_COMPLETE", "ANDROIX_APPS_COMPLETE", "ANDROIX_ACCOUNT_COMPLETE", "ANDROIX_MEDIA_COMPLETE", "ANDROIX_GPU_COMPLETE", "ANDROIX_DRIVER_COMPLETE", "ANDROIX_ARM32_COMPLETE", "ANDROIX_CONTAINER_COMPLETE")) completed.set(true)
                     if (line.startsWith("ANDROIX_RENDERER=")) RuntimeStore.change { it.copy(renderer = line.substringAfter('=').take(180)) }
                     if (line == "ANDROIX_SHELL_READY" && !cancelled.get()) {
@@ -450,7 +505,7 @@ class DebianService : Service() {
                     if (line == "ANDROIX_STEAM_DOWNLOAD") RuntimeStore.change { it.copy(steamStatus = "Downloading from Valve") }
                     if (line == "ANDROIX_STEAM_READY") RuntimeStore.change { it.copy(steamStatus = "Ready in Applications") }
                     if (line == "ANDROIX_STEAM_FAILED") RuntimeStore.change { it.copy(steamStatus = "Install failed · see session logs") }
-                    if (line == "ANDROIX_DESKTOP_READY" && !cancelled.get()) {
+                    if (!wayland && line == "ANDROIX_DESKTOP_READY" && !cancelled.get()) {
                         completed.set(true)
                         RuntimeStore.change { it.copy(desktop = true, stage = if (action == "vm") "KVM virtual machine is running" else "GNOME desktop is running") }
                     }
@@ -515,6 +570,10 @@ class DebianService : Service() {
     }
     companion object {
         const val INSTALL = "dev.androix.INSTALL"
+        const val INSTALL13 = "dev.androix.INSTALL13"
+        const val START13 = "dev.androix.START13"
+        const val PASSWORD13 = "dev.androix.PASSWORD13"
+        const val REMOVE13 = "dev.androix.REMOVE13"
         const val REMOVE = "dev.androix.REMOVE"
         const val START = "dev.androix.START"
         const val SHELL = "dev.androix.SHELL"
@@ -529,6 +588,7 @@ class DebianService : Service() {
         fun launch(context: Context, action: String, password: String = "", resolution: String = "1280x720", username: String = "") {
             val intent = Intent(context, DebianService::class.java).setAction(action)
                 .putExtra("password", password).putExtra("resolution", resolution).putExtra("username", username)
+            if (action == REMOVE13) intent.putExtra("confirmedMode", RuntimeStore.mode(context))
             if (action == STOP) context.startService(intent) else context.startForegroundService(intent)
         }
         fun shellQuote(value: String) = "'" + value.replace("'", "'\\''") + "'"

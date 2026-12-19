@@ -5,6 +5,22 @@ if [ "${ANDROIX_PROOT:-0}" != 1 ]; then
     timeout 15 python3 -I /run/androix/unlock-keyring.py || echo 'Keyring auto-unlock unavailable.'
 fi
 exec </dev/null
+# The camera portal discovers PipeWire at startup. Keep PulseAudio in
+# charge of playback and microphones in every backend, including PRoot.
+if [ -f /run/androix/media-session ] && command -v pipewire >/dev/null && command -v wireplumber >/dev/null; then
+    if ! timeout 2 pw-cli info 0 >/dev/null 2>&1; then
+        pipewire > "$XDG_RUNTIME_DIR/droiddesk-pipewire.log" 2>&1 &
+        for attempt in $(seq 1 20); do
+            [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break
+            sleep .1
+        done
+        wireplumber > "$XDG_RUNTIME_DIR/droiddesk-wireplumber.log" 2>&1 &
+    fi
+    if [ -S "$XDG_RUNTIME_DIR/pipewire-0" ]; then
+        export DROIDDESK_PIPEWIRE=1
+        /usr/local/bin/droiddesk-video camera-service &
+    fi
+fi
 # Prepare shortcuts before GNOME indexes them. Open X11 only after Mutter owns
 # the display, so its startup reset cannot terminate the window watcher.
 python3 /usr/local/lib/drioddesk/launchers.py --sync || echo 'Shortcut preparation failed.'
@@ -48,6 +64,10 @@ for attempt in $(seq 1 90); do
     sleep 1
 done
 test -f "$XDG_RUNTIME_DIR/androix-gnome-ready" || { echo 'GNOME Shell did not become ready.'; exit 1; }
+if [ -n "${DROIDDESK_PIPEWIRE:-}" ] && [ -x /usr/libexec/xdg-desktop-portal ]; then
+    # Bookworm can activate the portal before the PipeWire monitor is ready.
+    /usr/libexec/xdg-desktop-portal --replace > "$XDG_RUNTIME_DIR/droiddesk-portal.log" 2>&1 &
+fi
 python3 /usr/local/lib/drioddesk/launchers.py &
 if [ -f /run/androix/media-session ] && [ -n "${PULSE_SERVER:-}" ]; then
     /usr/local/bin/droiddesk-video mic &

@@ -35,6 +35,14 @@ class SteamTest(unittest.TestCase):
         self.files['steam_client_linuxarm64'] = self.manifest.encode()
         self.enterContext(patch.object(steam, 'fetch', lambda filename, path, limit: path.write_bytes(self.files[filename])))
 
+    def test_bootstrap_with_existing_channel(self):
+        beta = self.home / '.local/share/Steam/package/beta'
+        beta.parent.mkdir(parents=True)
+        beta.write_text('publicbeta\n')
+        steam.install(self.home)
+        self.assertTrue((self.home / '.local/share/Steam/steamrtarm64/steam').is_file())
+        self.assertEqual(beta.read_text(), 'publicbeta\n')
+
     def test_bootstrap_and_reuse(self):
         steam.install(self.home)
         self.assertTrue((self.home / '.local/share/Steam/steamrtarm64/steam').is_file())

@@ -76,7 +76,7 @@ internal fun MediaOptions(running: Boolean, sound: Boolean, dismiss: () -> Unit)
                         })
                 }
             }
-            Text("Open Phone Camera in Debian for a preview or use droiddesk-video camera for an MJPEG stream.", style = MaterialTheme.typography.bodySmall)
+            Text("Choose DroidDesk Camera in PipeWire apps or open Phone Camera to preview it. Allow camera access in your browser too.", style = MaterialTheme.typography.bodySmall)
         }
     }, confirmButton = { TextButton(onClick = dismiss) { Text("Done") } })
 }

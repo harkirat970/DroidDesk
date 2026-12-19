@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Permissions last only for this visible session. Debian never receives camera device nodes. */
 object DesktopMedia {
+    @Volatile var volumeKeys: ((Int, Boolean) -> Boolean)? = null
     val captureSockets = ConcurrentHashMap<String, Socket>()
     val mic = MutableStateFlow(false)
     val camera = MutableStateFlow<String?>(null)
@@ -55,8 +56,12 @@ class MediaBridge(private val context: Context, control: File, private val roote
     private val endpoint = File(control, "media-session")
     private val secret = UUID.randomUUID().toString()
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
-    private val pool = Executors.newFixedThreadPool(6)
-    private val slots = Semaphore(5)
+    private val pool = Executors.newFixedThreadPool(14)
+    private val slots = Semaphore(13)
+    private val displays = Semaphore(8)
+    private val vaEncoder = AtomicBoolean()
+    private val keyWorker = Executors.newSingleThreadExecutor()
+    private val pendingKeys = java.util.concurrent.atomic.AtomicInteger()
     private val encoding = AtomicBoolean()
     private val microphone = AtomicBoolean()
     private val camera = AtomicBoolean()
@@ -69,6 +74,17 @@ class MediaBridge(private val context: Context, control: File, private val roote
         check(endpoint.createNewFile())
         endpoint.writeText(server.localPort.toString() + " " + secret)
         Os.chmod(endpoint.path, 420)
+        DesktopMedia.volumeKeys = { direction, down ->
+            if (!linked()) false else {
+                if (down && pendingKeys.incrementAndGet() <= 2) {
+                    keyWorker.execute {
+                        try { syncVolume(emptyList(), direction) }
+                        finally { pendingKeys.decrementAndGet() }
+                    }
+                } else if (down) pendingKeys.decrementAndGet()
+                true
+            }
+        }
         pool.execute {
             while (!server.isClosed) {
                 val client = runCatching { server.accept() }.getOrNull() ?: break
@@ -110,6 +126,19 @@ class MediaBridge(private val context: Context, control: File, private val roote
         fun reply(text: String) { out.writeBytes(text + "\n"); out.flush() }
         try {
             when (action) {
+                "VAAPI" -> {
+                    check(displays.tryAcquire())
+                    try {
+                        val encoder = VaEncoder()
+                        reply("OK " + encoder.limits)
+                        socket.soTimeout = 0
+                        while (input.readInt() == 1) {
+                            socket.soTimeout = 15000
+                            exclusive(vaEncoder) { encoder.stream(input, out) }
+                            socket.soTimeout = 0
+                        }
+                    } finally { displays.release() }
+                }
                 "ENCODE" -> exclusive(encoding) { AvcEncoder.encode(fields.drop(2), input, out) }
                 "PLAY" -> {
                     val length = fields[2].toLong()
@@ -126,6 +155,7 @@ class MediaBridge(private val context: Context, control: File, private val roote
                 "MIC" -> exclusive(microphone) { capture(action, socket) { Capture.microphone(context, socket, out) } }
                 "CAMERA" -> exclusive(camera) { capture(action, socket) { Capture.camera(context, socket, out) } }
                 "STATUS" -> reply("OK " + (if (RuntimeStore.visible && DesktopMedia.mic.value) "mic" else "off"))
+                "LENS" -> reply("OK " + (if (RuntimeStore.visible) DesktopMedia.camera.value ?: "off" else "off"))
                 "VOLUME" -> reply("OK " + syncVolume(fields))
                 else -> reply("ERROR unknown operation")
             }
@@ -140,23 +170,24 @@ class MediaBridge(private val context: Context, control: File, private val roote
 
     // Android owns the initial state, route changes and any simultaneous key
     // press. A stale GNOME update must never undo a more recent volume change.
-    @Synchronized private fun syncVolume(fields: List<String>): Int {
-        if (!RuntimeStore.visible || !RuntimeStore.state.value.desktop || audio.isVolumeFixed ||
-            !prefs.getBoolean("linkedVolume", true) || !prefs.getBoolean("audio", true)) return -1
+    private fun linked() = RuntimeStore.visible && RuntimeStore.state.value.desktop && !server.isClosed &&
+        !audio.isVolumeFixed && prefs.getBoolean("linkedVolume", true) && prefs.getBoolean("audio", true)
+
+    @Synchronized private fun syncVolume(fields: List<String>, step: Int = 0): Int {
+        if (!linked()) return -1
         val stream = AudioManager.STREAM_MUSIC
         val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(stream) else 0
         val max = audio.getStreamMaxVolume(stream)
         if (max <= min) return -1
         fun percent() = if (audio.isStreamMute(stream)) 0 else
             ((audio.getStreamVolume(stream) - min) * 100.0 / (max - min)).roundToInt().coerceIn(0, 100)
-        if (fields.size == 4 && fields[2].toInt() == percent()) {
-            val desired = fields[3].toInt().coerceIn(0, 100)
-            val index = min + (desired / 100.0 * (max - min)).roundToInt()
-            // Some Android audio policies ignore silent absolute writes.
-            // Show the system indicator for changes made from the desktop.
+        val initial = percent()
+        if (step != 0 || (fields.size == 4 && fields[2].toInt() == initial)) {
             val before = audio.getStreamVolume(stream)
+            val index = if (step != 0) (before + step).coerceIn(min, max)
+                else min + (fields[3].toInt().coerceIn(0, 100) / 100.0 * (max - min)).roundToInt()
             if (before != index) runCatching {
-                audio.setStreamVolume(stream, index, AudioManager.FLAG_SHOW_UI)
+                audio.setStreamVolume(stream, index, 0)
                 Thread.sleep(80)
                 // Use the same Android media service on rooted phones whose
                 // firmware silently ignores the app's slider. Only a bounded
@@ -164,9 +195,9 @@ class MediaBridge(private val context: Context, control: File, private val roote
                 if (rooted && RuntimeStore.visible && RuntimeStore.state.value.desktop &&
                     prefs.getBoolean("linkedVolume", true) && !server.isClosed &&
                     index in min..max && audio.getStreamVolume(stream) == before &&
-                    fields[2].toInt() == percent()) {
+                    initial == percent()) {
                     val process = ProcessBuilder("su", "-c",
-                        "exec /system/bin/cmd media_session volume --stream 3 --set $index --show")
+                        "exec /system/bin/cmd media_session volume --stream 3 --set $index")
                         .redirectErrorStream(true).start()
                     process.outputStream.close()
                     try {
@@ -189,6 +220,8 @@ class MediaBridge(private val context: Context, control: File, private val roote
     }
 
     override fun close() {
+        DesktopMedia.volumeKeys = null
+        keyWorker.shutdownNow()
         DesktopMedia.stopSharing()
         endpoint.delete()
         server.close()

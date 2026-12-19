@@ -22,7 +22,7 @@ internal object Capture {
         check(RuntimeStore.visible && DesktopMedia.mic.value)
         val min = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         require(min > 0)
-        val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 48000,
+        val recorder = AudioRecord(MediaRecorder.AudioSource.MIC, 48000,
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, 7680))
         try {
             recorder.startRecording()
@@ -50,23 +50,50 @@ internal object Capture {
             manager.getCameraCharacteristics(it)[CameraCharacteristics.LENS_FACING] == facing
         }
         val config = manager.getCameraCharacteristics(id)[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]!!
-        val size = config.getOutputSizes(ImageFormat.JPEG).filter { it.width <= 1920 && it.height <= 1080 }
+        val size = config.getOutputSizes(ImageFormat.YUV_420_888).filter {
+            it.width <= 1920 && it.height <= 1080 && it.width % 8 == 0 && it.height % 2 == 0
+        }
             .minBy { abs(it.width - 640) + abs(it.height - 480) }
-        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 3)
+        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
         val thread = HandlerThread("DroidDesk camera").apply { start() }
         val handler = Handler(thread.looper)
         val device = AtomicReference<CameraDevice>()
         val queue = ArrayBlockingQueue<ByteArray>(1)
+        val spare = ArrayBlockingQueue<ByteArray>(2).apply {
+            repeat(2) { add(ByteArray(size.width * size.height * 3 / 2)) }
+        }
+        var nextFrame = 0L
         val stopped = AtomicBoolean()
         fun active() = !stopped.get() && !socket.isClosed && RuntimeStore.visible && lens == DesktopMedia.camera.value
         try {
             reader.setOnImageAvailableListener({ r ->
                 if (active()) runCatching {
                     r.acquireLatestImage()?.use { image ->
-                        val bytes = image.planes[0].buffer
-                        if (queue.isEmpty()) queue.offer(ByteArray(bytes.remaining()).also { bytes.get(it) })
+                        if (!queue.isEmpty() || image.timestamp < nextFrame) return@use
+                        val frame = spare.poll() ?: return@use
+                        nextFrame = image.timestamp + 55_000_000L
+                        // Android may give us interleaved chroma planes and
+                        // row padding. PipeWire receives tightly packed I420.
+                        var offset = 0
+                        for ((index, plane) in image.planes.withIndex()) {
+                            val w = if (index == 0) size.width else size.width / 2
+                            val h = if (index == 0) size.height else size.height / 2
+                            val bytes = plane.buffer
+                            val stride = plane.pixelStride
+                            val line = ByteArray((w - 1) * stride + 1)
+                            for (y in 0 until h) {
+                                bytes.position(y * plane.rowStride)
+                                if (stride == 1) bytes.get(frame, offset, w)
+                                else {
+                                    bytes.get(line)
+                                    for (x in 0 until w) frame[offset + x] = line[x * stride]
+                                }
+                                offset += w
+                            }
+                        }
+                        queue.offer(frame)
                     }
-                }
+                }.onFailure { stopped.set(true) }
             }, handler)
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onDisconnected(camera: CameraDevice) { stopped.set(true); camera.close() }
@@ -82,7 +109,6 @@ internal object Capture {
                                 runCatching {
                                     val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                                         addTarget(reader.surface)
-                                        set(CaptureRequest.JPEG_QUALITY, 78.toByte())
                                     }.build()
                                     session.setRepeatingRequest(request, null, handler)
                                 }.onFailure { stopped.set(true) }
@@ -94,13 +120,14 @@ internal object Capture {
             var waiting = 0
             var started = false
             while (active()) {
-                val jpeg = queue.poll(150, TimeUnit.MILLISECONDS)
-                if (jpeg == null) { check(++waiting < 60); continue }
+                val frame = queue.poll(150, TimeUnit.MILLISECONDS)
+                if (frame == null) { check(++waiting < 60); continue }
                 if (!active()) break
                 waiting = 0
-                if (!started) { out.writeBytes("OK mjpeg\n"); started = true }
-                out.write(jpeg)
+                if (!started) { out.writeBytes("OK i420 ${size.width} ${size.height}\n"); started = true }
+                out.write(frame)
                 out.flush()
+                spare.offer(frame)
             }
         } finally {
             stopped.set(true)

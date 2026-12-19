@@ -1,6 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+if [ "$#" -eq 0 ] && [ -e /usr/share/androix/media-v1 ] && [ ! -e /usr/share/androix/media-v3 ] &&
+   command -v gcc >/dev/null && command -v vainfo >/dev/null && [ -e /usr/include/va/va_backend.h ] &&
+   command -v pipewire >/dev/null && command -v wireplumber >/dev/null &&
+   [ -x /usr/libexec/xdg-desktop-portal ] && gst-inspect-1.0 pipewiresink >/dev/null 2>&1; then
+    touch /usr/share/androix/media-v3
+    echo ANDROIX_MEDIA_COMPLETE
+    exit 0
+fi
 apt=(apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -o DPkg::Lock::Timeout=30)
 if [ "$#" -eq 0 ]; then
     "${apt[@]}" update
@@ -26,6 +34,8 @@ if [ "${1:-}" = --armhf ]; then
     exit 0
 fi
 echo 'Installing playback codecs, audio output and desktop client libraries…'
+install_packages pipewire-bin wireplumber gstreamer1.0-pipewire xdg-desktop-portal xdg-desktop-portal-gtk \
+    gcc libc6-dev libva-dev vainfo
 install_packages \
     gstreamer1.0-alsa gstreamer1.0-pulseaudio gstreamer1.0-plugins-bad \
     gstreamer1.0-plugins-ugly gstreamer1.0-gl gstreamer1.0-x gstreamer1.0-tools \
@@ -46,5 +56,5 @@ for element in avdec_h264 avdec_h265 avdec_aac opusdec vp9dec pulsesink ximagesi
 done
 gst-launch-1.0 -q videotestsrc num-buffers=4 ! videoconvert ! fakesink
 gst-launch-1.0 -q audiotestsrc num-buffers=4 ! audioconvert ! fakesink
-touch /usr/share/androix/media-v1
+touch /usr/share/androix/media-v1 /usr/share/androix/media-v3
 echo ANDROIX_MEDIA_COMPLETE

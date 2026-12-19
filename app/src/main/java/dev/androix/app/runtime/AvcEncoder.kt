@@ -14,13 +14,14 @@ internal object AvcEncoder {
     private const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
     private const val NV12 = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
 
-    private fun select(width: Int, height: Int, fps: Int): MediaCodecInfo {
+    fun select(width: Int, height: Int, fps: Int, baseline: Boolean = false): MediaCodecInfo {
         return MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { info ->
             info.isEncoder && (if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated
                 else info.name.startsWith("OMX.qcom.")) && MIME in info.supportedTypes &&
                 runCatching {
                     val caps = info.getCapabilitiesForType(MIME)
-                    NV12 in caps.colorFormats && caps.videoCapabilities.areSizeAndRateSupported(width, height, fps.toDouble())
+                    NV12 in caps.colorFormats && caps.videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true &&
+                        (!baseline || caps.profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline })
                 }.getOrDefault(false)
         } ?: error("No hardware AVC encoder for this size and rate")
     }

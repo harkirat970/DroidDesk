@@ -36,7 +36,11 @@ object DebianDownload {
             check(auth.responseCode == 200) { "Registry authentication failed (${auth.responseCode})" }
             JSONObject(auth.inputStream.bufferedReader().use { it.readText() }).getString("token")
         } finally { auth.disconnect() }
-        var url = "https://registry-1.docker.io/v2/library/debian/blobs/sha256:${image.sha256}"
+        download(image, output, cancelled, progress, "https://registry-1.docker.io/v2/library/debian/blobs/sha256:${image.sha256}", token)
+    }
+    internal fun download(image: DebianImage, output: File, cancelled: () -> Boolean, progress: (Float) -> Unit,
+                          source: String, token: String? = null) {
+        var url = source
         var conn: HttpURLConnection? = null
         for (hop in 0..5) {
             check(!cancelled()) { "Cancelled" }

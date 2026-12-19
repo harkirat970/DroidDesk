@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Android playback, AVC export and opt-in camera/mic for the running desktop."""
 import argparse
+import json
 import os
 import re
 import select
@@ -192,13 +193,69 @@ def export_dialog(args):
     sp.run(['zenity', '--info', '--no-markup', '--text=Saved ' + args.output])
 
 
+def camera_node():
+    nodes = json.loads(sp.check_output(['pw-dump'], timeout=4))
+    return next((item['id'] for item in nodes if item['type'] == 'PipeWire:Interface:Node' and
+                 item['info']['props'].get('node.name') == 'droiddesk_camera'), None)
+
+
 def camera(preview):
-    sock, _ = connect('CAMERA')
-    with sock, sock.makefile('rb') as src:
-        if preview:
-            sp.run(['vlc', '--play-and-exit', '--demux=mjpeg', '--file-caching=100', 'fd://0'], stdin=src, check=True)
-        else:
-            shutil.copyfileobj(src, sys.stdout.buffer)
+    for _ in range(10):
+        node = camera_node()
+        if node is not None:
+            break
+        time.sleep(.3)
+    else:
+        raise RuntimeError('Select Front or Rear in DroidDesk → Media & hardware, then try again.')
+    command = ['gst-launch-1.0', '-q', 'pipewiresrc', f'path={node}', '!', 'video/x-raw,format=I420',
+               '!', 'videoconvert', '!']
+    command += ['ximagesink', 'sync=false'] if preview else ['jpegenc', '!', 'fdsink', 'fd=1']
+    sp.run(command, check=True)
+
+
+def camera_service():
+    while endpoint.exists():
+        try:
+            probe, lens = connect('LENS')
+            probe.close()
+            if lens == 'off':
+                time.sleep(1)
+                continue
+            sock, fmt = connect('CAMERA')
+            with sock:
+                kind, w, h = fmt.split()
+                if kind != 'i420' or not w.isdecimal() or not h.isdecimal():
+                    raise ValueError('Unknown camera frame format')
+                # A leaky queue keeps the camera responsive when consumers
+                # pause or the last preview is closed.
+                # Bookworm's PipeWire sink crashes on fragmented fdsrc
+                # buffers. Composite into the negotiated video pool first.
+                command = ['gst-launch-1.0', '--no-fault', '-q', 'fdsrc', 'fd=0', 'do-timestamp=true', '!',
+                           'rawvideoparse', 'format=i420', 'width=' + w, 'height=' + h, 'framerate=15/1',
+                           '!', 'queue', 'leaky=downstream', 'max-size-buffers=2',
+                           '!', 'compositor', 'background=black', '!',
+                           f'video/x-raw,format=I420,width={w},height={h},framerate=15/1',
+                           '!', 'pipewiresink', 'mode=provide', 'sync=false', 'async=false',
+                           'stream-properties=props,media.class=Video/Source,media.role=Camera,'
+                           'node.name=droiddesk_camera,node.description=DroidDesk-Camera']
+                with sp.Popen(command, stdin=sock) as provider:
+                    try:
+                        while provider.poll() is None and endpoint.exists():
+                            time.sleep(.4)
+                            check, current = connect('LENS')
+                            check.close()
+                            if current != lens:
+                                break
+                    finally:
+                        if provider.poll() is None:
+                            provider.terminate()
+                            try:
+                                provider.wait(1)
+                            except sp.TimeoutExpired:
+                                provider.kill()
+        except (OSError, ValueError, RuntimeError, sp.SubprocessError) as exc:
+            print('Camera:', exc, file=sys.stderr)
+        time.sleep(1)
 
 
 def microphone():
@@ -212,6 +269,7 @@ def microphone():
                 continue
             with tempfile.TemporaryDirectory(dir=os.environ['XDG_RUNTIME_DIR']) as tmp:
                 pipe = Path(tmp) / 'mic'
+                original = sp.check_output(['pactl', 'get-default-source'], text=True).strip()
                 module = sp.check_output(['pactl', 'load-module', 'module-pipe-source',
                     'source_name=droiddesk_mic', 'file=' + str(pipe), 'format=s16le', 'rate=48000', 'channels=1'],
                     text=True).strip()
@@ -219,6 +277,7 @@ def microphone():
                     with os.fdopen(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK), 'wb', buffering=0) as output:
                         sock, _ = connect('MIC')
                         with sock:
+                            sp.run(['pactl', 'set-default-source', 'droiddesk_mic'], check=True)
                             while True:
                                 data = sock.recv(1920, socket.MSG_WAITALL)
                                 if not data:
@@ -227,6 +286,9 @@ def microphone():
                                 if len(data) == 1920:
                                     output.write(data)
                 finally:
+                    current = sp.run(['pactl', 'get-default-source'], text=True, stdout=sp.PIPE)
+                    if current.stdout.strip() == 'droiddesk_mic' and original:
+                        sp.run(['pactl', 'set-default-source', original])
                     sp.run(['pactl', 'unload-module', module])
         except (OSError, RuntimeError, sp.SubprocessError) as exc:
             print('Microphone:', exc, file=sys.stderr)
@@ -303,6 +365,7 @@ def main():
         group.add_argument('--kbps', type=int, default=8000)
     commands.add_parser('camera', help='Stream MJPEG to stdout, or preview with --preview').add_argument('--preview', action='store_true')
     commands.add_parser('mic', help='Desktop PulseAudio service')
+    commands.add_parser('camera-service', help='Publish the selected camera to PipeWire')
     commands.add_parser('volume', help='Link GNOME and phone volume')
     args = parser.parse_args()
     if args.command == 'play':
@@ -314,6 +377,8 @@ def main():
         raw_encoder(args)
     elif args.command == 'mic':
         microphone()
+    elif args.command == 'camera-service':
+        camera_service()
     elif args.command == 'volume':
         volume()
     elif args.command == 'camera':

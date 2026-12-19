@@ -4,7 +4,7 @@ set -eu
 export PATH=/system/bin
 fail() { echo "$1" >&2; exit 1; }
 case "$2" in
-    debian|debian-proot) ;;
+    debian|debian-proot|debian13) ;;
     *) fail "Unknown installation." ;;
 esac
 [ "${1##*/}" = "$2" ] && [ ! -L "$1" ] || fail "Invalid installation path."
@@ -20,7 +20,7 @@ while read -r id parent device root mount rest; do
     esac
 done < /proc/self/mountinfo
 [ "$checked" = yes ] || fail "Could not check Debian mounts."
-if [ "$2" = debian ]; then
+if [ "$2" != debian-proot ]; then
     [ "$(id -u)" = 0 ] || fail "Root access is required."
     if [ -d rootfs ] && [ ! -L rootfs ]; then
         for process in /proc/[0-9]*/root; do

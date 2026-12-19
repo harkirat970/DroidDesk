@@ -60,6 +60,20 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        return adjustDesktopVolume(event, true) || super.onKeyDown(keyCode, event)
+    }
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        return adjustDesktopVolume(event, false) || super.onKeyUp(keyCode, event)
+    }
+    private fun adjustDesktopVolume(event: android.view.KeyEvent, down: Boolean): Boolean {
+        val direction = when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_VOLUME_UP -> 1
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> return false
+        }
+        return DesktopMedia.volumeKeys?.invoke(direction, down) == true
+    }
     override fun onStart() { super.onStart(); RuntimeStore.visible = true }
     override fun onStop() { RuntimeStore.visible = false; DesktopMedia.stopSharing(); super.onStop() }
     private var desktopExitRequest by mutableIntStateOf(0)
@@ -153,6 +167,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var containerGpu by remember { mutableStateOf(prefs.getBoolean("containerGpu", true)) }
     var containerFiles by remember { mutableStateOf(prefs.getBoolean("containerFiles", false)) }
     var containerOptions by rememberSaveable { mutableStateOf(false) }
+    var waylandOptions by rememberSaveable { mutableStateOf(false) }
     var probing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun checkContainer() {
@@ -223,7 +238,13 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         if (desktopExitRequest > 0) { fullscreen = false; page = Page.DESKTOP }
     }
     val viewing = page == Page.DESKTOP && runtime.desktop
-    val immersive = fullscreen && viewing
+    val immersive = fullscreen && viewing && runtime.anlandSocket == null
+    fun openAnland() {
+        val socket = runtime.anlandSocket ?: return
+        runCatching { Anland.open(context, socket) }.onFailure {
+            android.widget.Toast.makeText(context, "Could not open Anland 5.x. Check Settings → Debian 13.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     DisposableEffect(viewing, runtime.nativeDisplay, activeRate, activityWindow) {
         val requested = viewing && runtime.nativeDisplay
         val previous = activityWindow.attributes.preferredRefreshRate
@@ -277,6 +298,14 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                         }, !runtime.busy && runtime.username != null, { launch(DebianService.SHELL, "") },
                             !runtime.desktop, { DebianService.launch(context, DebianService.STOP) },
                             Modifier.fillMaxSize().padding(bottom = dockPadding))
+                    } else if (page == Page.DESKTOP && runtime.anlandSocket != null) {
+                        Column(Modifier.align(Alignment.Center).padding(24.dp).padding(bottom = dockPadding),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("Debian 13 · Wayland", style = MaterialTheme.typography.headlineSmall)
+                            Caption("Allow Anland root access when prompted. Return here to stop the desktop.")
+                            Button(onClick = { openAnland() }) { Text("Open Anland") }
+                            TextButton(onClick = { DebianService.launch(context, DebianService.STOP) }) { Text("Stop Debian 13") }
+                        }
                     } else if (page == Page.DESKTOP && runtime.desktop) {
                         Column(Modifier.fillMaxSize().padding(bottom = if (immersive) 0.dp else dockPadding)) {
                             if (!immersive) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -315,13 +344,24 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                         Icon(Icons.Rounded.History, "Activity log", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
+                                val show13 = runtimeMode != "PROOT" && !runtime.busy
+                                val start13 = {
+                                    if (runtime.waylandInstalled) {
+                                        page = Page.DESKTOP
+                                        launch(DebianService.START13, "")
+                                    } else waylandOptions = true
+                                }
+                                if (show13 && page == Page.HOME && runtime.waylandInstalled) WaylandCard(true, start13)
                                 Hero(runtime, compact) {
                                     when {
+                                        runtime.anlandSocket != null -> openAnland()
                                         runtime.desktop -> page = Page.DESKTOP
                                         runtime.installed -> launch(DebianService.START, "")
                                         else -> setup = true
                                     }
                                 }
+                                if (show13 && (page == Page.DESKTOP || !runtime.waylandInstalled))
+                                    WaylandCard(runtime.waylandInstalled, start13)
                                 if ((runtime.busy && !runtime.desktop) || runtime.error != null) {
                                     StatusCard(runtime, { page = Page.LOGS }, { DebianService.launch(context, DebianService.STOP) })
                                 }
@@ -338,6 +378,8 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                 Label("PERSONALIZE")
                                 SettingsGroup {
                                     SettingsRow(Icons.Rounded.Tune, "Display", "Resolution, scale and refresh rate") { displaySheet = true }
+                                    if (runtimeMode != "PROOT") SettingsRow(Icons.Rounded.Layers, "Debian 13 · Anland",
+                                        if (runtime.waylandInstalled) "Wayland setup and account" else "Install a separate Wayland desktop") { waylandOptions = true }
                                     SettingsSwitch(Icons.Rounded.BatteryChargingFull, "Keep screen awake", "While DroidDesk is visible", keepAwake) { keepAwake = it; prefs.edit().putBoolean("keepAwake", it).apply() }
                                     SettingsRow(Icons.Rounded.Layers, "Runtime", when (runtimeMode) { "PROOT" -> "PRoot · no root"; "DROIDSPACES" -> "Droidspaces · optional"; else -> "Chroot · root required" }) {
                                         if (!runtime.busy) runtimeSheet = true
@@ -367,7 +409,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                         SettingsRow(Icons.Rounded.Usb, "Controllers & USB", "Bluetooth gamepads and USB accessories") { devicesSheet = true }
                                     }
                                     SettingsRow(Icons.Rounded.Cast, "Mirror desktop", "Wireless TV · Miracast") { mirrorError = null; mirrorSheet = true }
-                                    SettingsRow(Icons.Rounded.Person, "Debian account", runtime.username ?: "Finish setup") { if (runtime.installed && !runtime.busy) accountSheet = true }
+                                    SettingsRow(Icons.Rounded.Person, "Debian 12 account", runtime.username ?: "Finish setup", enabled = runtime.installed && !runtime.busy) { accountSheet = true }
                                     if (runtimeMode != "PROOT") SettingsSwitch(Icons.Rounded.Lock, "Remember keyring password",
                                         if (unlockKeyring) "Unlock at desktop start. Turn off to forget." else "Optional · encrypted with Android Keystore", unlockKeyring) {
                                         if (it) keyringSheet = true else {
@@ -383,7 +425,9 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                         linkedVolume = it
                                         prefs.edit().putBoolean("linkedVolume", it).apply()
                                     }
-                                    SettingsRow(Icons.Rounded.Videocam, "Media & hardware", "Video playback, camera and microphone") { hardwareSheet = true }
+                                    SettingsRow(Icons.Rounded.Videocam, "Media & hardware", if (runtime.anlandSocket != null) "Anland camera and microphone" else "Debian 12 video, camera and microphone") {
+                                        if (runtime.anlandSocket != null) waylandOptions = true else hardwareSheet = true
+                                    }
                                     SettingsSwitch(Icons.Rounded.TouchApp, "Direct touch", "Three fingers · up for Activities, across for workspaces", directTouch) { directTouch = it; prefs.edit().putBoolean("directTouch", it).apply() }
                                     SettingsSwitch(Icons.Rounded.Keyboard, "Debian on-screen keyboard", "Applies next session", debianKeyboard) { if (!runtime.busy) { debianKeyboard = it; prefs.edit().putBoolean("debianKeyboard", it).apply() } }
                                     SettingsSwitch(Icons.Rounded.Keyboard, "Capture external keyboard", "Send keys to the desktop. Android keeps system shortcuts.", captureKeyboard) {
@@ -521,7 +565,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             }
         }
         if (setup && !runtime.busy) FirstRun(
-            SetupChoices(if (prefs.contains("runtime")) runtimeMode else "PROOT", appearance, resolution,
+            SetupChoices(if (prefs.contains("runtime")) runtimeMode else if (Anland.version(context) != null) "DROIDSPACES" else "PROOT", appearance, resolution,
                 keepAwake, directTouch, prefs.getString("setupUser", "desktop")!!,
                 (prefs.getStringSet("setupExtras", emptySet()).orEmpty() - "steam") + if (steam) setOf("steam") else emptySet()),
             dismiss = { setup = false; prefs.edit().putBoolean("setupSeen", true).apply() }
@@ -531,7 +575,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             prefs.edit().putBoolean("setupSeen", true).putString("runtime", runtimeMode).apply()
             RuntimeStore.refresh(context)
             page = Page.HOME
-            if (!RuntimeStore.state.value.installed) {
+            if (!RuntimeStore.state.value.installed || choice.wayland) {
                 appearance = choice.appearance
                 resolution = choice.resolution
                 directTouch = choice.touch
@@ -541,7 +585,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                     .putBoolean("steamArm64", steam)
                     .putBoolean("directTouch", directTouch).putBoolean("keepAwake", keepAwake)
                     .putString("setupUser", choice.username).putStringSet("setupExtras", choice.extras).apply()
-                installSheet = true
+                if (choice.wayland) waylandOptions = true else installSheet = true
             }
         }
         if (keyringSheet) KeyringDialog(vault, { keyringSheet = false }) {
@@ -616,12 +660,22 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                 TextButton(onClick = { openLink(DroidspacesRuntime.KERNEL_GUIDE) }) { Text("Custom kernel guide ↗") }
             }
         }, confirmButton = { TextButton(onClick = { runtimeSheet = false }) { Text("Close") } })
+        if (waylandOptions) WaylandOptions(runtime, runtimeMode == "DROIDSPACES", ::openLink, rates, { waylandOptions = false }) { action, username, password ->
+            waylandOptions = false
+            page = if (action == DebianService.START13) Page.DESKTOP else Page.HOME
+            if (username.isEmpty()) launch(action, password)
+            else DebianService.launch(context, action, password, username = username)
+        }
         if (containerOptions) AlertDialog(onDismissRequest = { containerOptions = false },
             title = { Text("Droidspaces") }, text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SettingsRow(Icons.Rounded.Videocam, "Camera & microphone", "Share while DroidDesk is visible") {
+                    SettingsRow(Icons.Rounded.Layers, "Anland · Wayland", "Debian 13 setup and instructions") {
                         containerOptions = false
-                        hardwareSheet = true
+                        waylandOptions = true
+                    }
+                    SettingsRow(Icons.Rounded.Videocam, "Camera & microphone", if (runtime.anlandSocket != null) "Anland forwarding" else "Share while DroidDesk is visible") {
+                        containerOptions = false
+                        if (runtime.anlandSocket != null) waylandOptions = true else hardwareSheet = true
                     }
                     SettingsRow(Icons.Rounded.Usb, "USB passthrough", "Choose an accessory or gamepad") {
                         containerOptions = false
@@ -687,7 +741,15 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             title = { Text("Media & game libraries") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Caption("Install or repair Debian playback codecs and libraries for Steam. Includes 32-bit graphics and sound when ARM32 is enabled.")
+                      if (runtime.waylandInstalled && runtimeMode != "PROOT") {
+                          Caption("Debian 13 checks codecs and Steam libraries at startup. Start it to install any missing packages.")
+                          TextButton(enabled = !runtime.busy, onClick = {
+                              mediaSheet = false
+                              page = Page.DESKTOP
+                              launch(DebianService.START13, "")
+                          }) { Text("Start Debian 13") }
+                      }
+                      Caption("Debian 12 can also install 32-bit graphics and sound when ARM32 is enabled.")
                     Caption("If you already installed ARM64 Steam, launch it from a Debian terminal with androix-steam.")
                     if (!runtime.installed || runtime.busy) Caption(if (runtime.busy) "Stop the desktop before updating." else "Install Debian first.")
                 }
@@ -696,7 +758,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                 mediaSheet = false
                 launch(DebianService.MEDIA, "")
                 page = Page.HOME
-            }) { Text("Install or repair") } },
+              }) { Text("Repair Debian 12") } },
             dismissButton = { TextButton(onClick = { mediaSheet = false }) { Text("Close") } }
         )
         if (displaySheet) ModalBottomSheet(onDismissRequest = { displaySheet = false },
@@ -761,7 +823,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
 }
 
 @Composable private fun Hero(state: RuntimeState, compact: Boolean, open: () -> Unit) {
-    val vm = state.desktop && !state.nativeDisplay
+    val vm = state.desktop && !state.nativeDisplay && state.anlandSocket == null
     val label = when {
         state.desktop -> "Running"
         state.busy -> "Working"
@@ -770,6 +832,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         else -> "Ready"
     }
     val action = when {
+        state.anlandSocket != null -> "Open Anland"
         state.desktop -> "Open desktop"
         !state.installed -> "Set up Debian"
         state.username == null -> "Set up account"
@@ -800,7 +863,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                 Column(Modifier.weight(1f)) {
                     Text(if (vm) "Virtual machine" else "Debian", color = ink, fontSize = if (compact) 25.sp else 34.sp,
                         letterSpacing = (-1).sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (vm) "KVM" else "Bookworm 12 · GNOME", color = Color(0xFFD0CFE2), fontSize = 13.sp)
+                    Text(if (vm) "KVM" else if (state.anlandSocket != null) "Trixie 13 · Wayland" else "Bookworm 12 · GNOME", color = Color(0xFFD0CFE2), fontSize = 13.sp)
                 }
                 Row(Modifier.clip(CircleShape).background(Color(0xAA10101B)).padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

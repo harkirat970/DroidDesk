@@ -85,7 +85,14 @@ def install(home):
     if not (base / client).is_file() and (links / 'steam' / client).is_file():
         base = (links / 'steam').resolve()
     if not (base / client).is_file():
-        if base.is_symlink() or (base.exists() and any(base.iterdir())) or os.path.lexists(links / 'steam'):
+        # Some launchers opt into a beta before the ARM64 client exists.
+        # Keep the channel file in place. Never merge into a real install.
+        seed = base / 'package'
+        seeded = (base.is_dir() and not base.is_symlink() and list(base.iterdir()) == [seed]
+                  and not seed.is_symlink() and seed.is_dir()
+                  and list(seed.iterdir()) == [seed / 'beta']
+                  and not (seed / 'beta').is_symlink() and (seed / 'beta').is_file())
+        if base.is_symlink() or (base.exists() and not seeded and any(base.iterdir())) or os.path.lexists(links / 'steam'):
             raise ValueError('Existing Steam data found. Kept it unchanged.')
         print('ANDROIX_STEAM_DOWNLOAD', flush=True)
         with tempfile.TemporaryDirectory(dir=data) as directory:
@@ -96,7 +103,13 @@ def install(home):
             for package in PACKAGES:
                 extract(manifest, package, work / 'package.zip', stage)
             check_binary(stage / client)
-            stage.rename(base)
+            if seeded:
+                if any(os.path.lexists(base / path.name) for path in stage.iterdir()):
+                    raise ValueError('Steam files changed during the download.')
+                for path in sorted(stage.iterdir(), key=lambda item: item.name == 'steamrtarm64'):
+                    path.rename(base / path.name)
+            else:
+                stage.rename(base)
     check_binary(base / client)
     if os.name == 'posix' and os.getuid() != 0 and os.getenv('ANDROIX_PROOT') != '1':
         tool = Path(__file__).with_name('proton.py')

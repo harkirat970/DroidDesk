@@ -2,13 +2,23 @@
 
 # DroidDesk
 
-Debian 12 with a GNOME desktop on your Android phone. No Termux or separate display app needed.
+Run Debian and GNOME on an Android phone without installing Termux.
 
-I recommend **chroot** if your phone is rooted. Otherwise, try **PRoot**. Give it at least 8 GiB of free space and use Wi-Fi for setup.
+On a rooted Snapdragon phone with a compatible kernel, try **Debian 13 with Anland**. For an embedded desktop, use **Debian 12** with chroot or rootless PRoot. Give each installation at least 8 GiB of free space and use Wi-Fi for setup.
 
 **[Download the latest APK](https://github.com/harkirat970/DroidDesk/releases/latest)** · [<img src="app/src/main/res/drawable/telegram.png" width="18" alt=""> Telegram chat](https://t.me/Deadgroupchat2) · [Setup guide](docs/setup.md) · [@harkirat970](https://github.com/harkirat970)
 
 ## Getting started
+
+### Debian 13 · Wayland
+
+1. Install [Anland 5.24](https://github.com/SuperTurtleDev/anland/releases/tag/5.24) and allow root. Select Droidspaces with GPU passthrough. For experimental chroot support, follow the [daemon setup](docs/setup.md#debian-13-and-anland).
+2. Choose **Debian 13** during setup or open **Desktop → Set up Debian 13**. Review the third-party image and choose your username and sudo password.
+3. Tap **Start Debian 13** and **Open Anland** in DroidDesk. This connects Anland to the correct desktop. Return to DroidDesk to stop it.
+
+Debian 12 and 13 keep separate accounts, apps and files. [Setup, camera, audio and display options](docs/setup.md#debian-13-and-anland)
+
+### Debian 12 · X11
 
 1. Install the APK and choose chroot or PRoot. Only choose chroot if you trust the apps you plan to run as root.
 2. Pick your apps and set up your Debian account. The first install downloads GNOME and the packages you selected.
