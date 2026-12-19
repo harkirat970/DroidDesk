@@ -40,6 +40,16 @@ if [ "${ANDROIX_CONTAINER:-0}" = 1 ]; then
     systemctl start desktop-session.service
     runuser -u "$user" -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /bin/bash /run/androix/anland-user.sh &
     install_extras || echo 'Could not install some Debian 13 packages. Restart to retry.'
+    # On the first boot, run the deferred check as the desktop user. Publish
+    # only the two verified VA-API settings to newly activated applications.
+    if [ -f /usr/local/lib/droiddesk-vaapi/taro ] && [ -x /usr/bin/ffmpeg ]; then
+        runuser -u "$user" -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /bin/bash -c '
+            . /etc/profile.d/droiddesk-video.sh
+            if [ "${LIBVA_DRIVERS_PATH:-}" = /usr/local/lib/droiddesk-vaapi ]; then
+                dbus-update-activation-environment --systemd LIBVA_DRIVER_NAME LIBVA_DRIVERS_PATH
+            fi
+        ' || echo 'Video driver settings will apply on the next login.'
+    fi
     while systemctl is-active --quiet desktop-session.service; do sleep 3; done
     journalctl -u desktop-session.service -n 12 --no-pager
     exit 1

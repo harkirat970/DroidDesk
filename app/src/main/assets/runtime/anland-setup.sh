@@ -43,14 +43,16 @@ fi
 cat > /etc/profile.d/droiddesk-video.sh <<'PROFILE'
 if [ "$(id -u)" = 1000 ] && [ -f /usr/local/lib/droiddesk-vaapi/taro ] && [ -d /run/user/1000 ]; then
     dd_status=/run/user/1000/droiddesk-vaapi
-    if [ ! -f "$dd_status" ]; then
+    # The initial desktop can be up before apt has installed FFmpeg.
+    # Leave this session eligible to probe as soon as the package is ready.
+    if [ ! -f "$dd_status" ] && [ -x /usr/bin/ffmpeg ]; then
         if timeout -k 1 8 /usr/local/lib/droiddesk-vaapi/probe >"$dd_status.log" 2>&1; then
             echo hardware >"$dd_status"
         else
             echo software >"$dd_status"
         fi
     fi
-    if grep -qx hardware "$dd_status"; then
+    if [ -f "$dd_status" ] && grep -qx hardware "$dd_status"; then
         export LIBVA_DRIVER_NAME=msm_drm LIBVA_DRIVERS_PATH=/usr/local/lib/droiddesk-vaapi
     fi
     unset dd_status
