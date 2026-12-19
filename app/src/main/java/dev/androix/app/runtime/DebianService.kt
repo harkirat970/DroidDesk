@@ -265,7 +265,14 @@ class DebianService : Service() {
 
     private suspend fun prepareControl(resolution: String) {
         Os.chmod(control.path, 493)
-        if (wayland) for (name in listOf("anland-install.sh", "anland.sh", "anland-setup.sh", "anland-user.sh", "anland-scale.py", "grid48.js", "anland-rate.sh")) {
+        if (wayland) {
+            val decoder = File(control, "taro-vaapi.so")
+            assets.open("runtime/taro-vaapi.so").use { input ->
+                decoder.outputStream().use { output -> input.copyTo(output) }
+            }
+            Os.chmod(decoder.path, 420)
+        }
+        if (wayland) for (name in listOf("anland-install.sh", "anland.sh", "anland-setup.sh", "anland-video.sh", "anland-user.sh", "anland-scale.py", "grid48.js", "anland-rate.sh")) {
             val script = assets.open("runtime/$name").bufferedReader().use { it.readText() }
             File(control, name).writeText(script.replace("\r\n", "\n"))
             Os.chmod(File(control, name).path, 493)

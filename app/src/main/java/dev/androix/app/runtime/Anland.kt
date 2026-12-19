@@ -59,17 +59,44 @@ object Anland {
             RuntimeStore.log("Verified Debian 13 GNOME Wayland · SHA-256 ${image.sha256}")
         }
         check(!cancelled())
-        RuntimeStore.change { it.copy(stage = if (install) "Extracting Debian 13" else "Updating Debian 13 password", progress = null) }
+        var stage = "Starting Debian 13 installer"
+        RuntimeStore.change { it.copy(stage = stage, progress = null) }
         val args = listOf("/system/bin/unshare", "-m", "/system/bin/sh", File(dir, "control/anland-install.sh").path,
             base.path, dir.path, if (install) "install" else "password", username)
         val process = ProcessBuilder("su", "-c", "exec " + args.joinToString(" ", transform = DebianService::shellQuote))
             .redirectErrorStream(true).start()
         try {
-            process.outputStream.bufferedWriter().use { it.write(password); it.newLine() }
-            // Do not interrupt a privileged extraction halfway through a file.
-            val log = process.inputStream.bufferedReader().useLines { lines -> lines.fold("") { a, b -> (a + b + "\n").takeLast(600) } }
-            check(process.waitFor() == 0 && log.contains("ANDROIX_ANLAND_CONFIGURED")) {
-                "Debian 13 setup failed. " + log.trim()
+            // Wait for su and private mounts before sending credentials. Keep
+            // stdin open until termination, as some su proxies hang up on EOF.
+            var configured = false
+            var sent = false
+            var detail = ""
+            process.outputStream.bufferedWriter().use { input ->
+                process.inputStream.bufferedReader().forEachLine { line ->
+                    when (line) {
+                        "ANDROIX_ANLAND_CONFIGURED" -> configured = true
+                        "ANDROIX_INSTALL_STAGE=credentials" -> {
+                            check(!sent)
+                            input.write(password)
+                            input.newLine()
+                            input.flush()
+                            sent = true
+                        }
+                        "ANDROIX_INSTALL_STAGE=mount" -> stage = "Preparing private mounts"
+                        "ANDROIX_INSTALL_STAGE=extract" -> stage = "Extracting Debian 13"
+                        "ANDROIX_INSTALL_STAGE=account" -> stage = "Setting up the Debian account"
+                        "ANDROIX_INSTALL_STAGE=finish" -> stage = "Finishing Debian 13 setup"
+                        else -> {
+                            detail = (detail + line.replace(password, "[redacted]") + "\n").takeLast(600)
+                            return@forEachLine
+                        }
+                    }
+                    RuntimeStore.change { it.copy(stage = stage) }
+                }
+            }
+            val status = process.waitFor()
+            check(status == 0 && configured && sent) {
+                "$stage failed (exit $status). " + detail.trim().ifEmpty { "Check root access and retry setup." }
             }
             if (install) {
                 File(dir, "installed").writeText(image.sha256)

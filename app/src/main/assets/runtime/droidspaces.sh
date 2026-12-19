@@ -94,7 +94,9 @@ if [ "$ANLAND" = 1 ]; then
     # Use a temporary mount only in the private supervisor namespace.
     mkdir -p "$ROOT/run/androix"
     /system/bin/toybox mount -o bind "$CONTROL" "$ROOT/run/androix"
-    chroot "$ROOT" /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash /run/androix/anland-setup.sh
+    PLATFORM=
+    if [ "$(cat "$CONTROL/graphics")" = auto ]; then PLATFORM=$(/system/bin/getprop ro.board.platform); fi
+    chroot "$ROOT" /usr/bin/env -i PATH=/usr/bin:/bin DROIDDESK_PLATFORM="$PLATFORM" /bin/bash /run/androix/anland-setup.sh
     /system/bin/toybox umount "$ROOT/run/androix"
 fi
 "$ENGINE" --config="$CONFIG" start

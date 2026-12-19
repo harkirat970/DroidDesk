@@ -18,6 +18,8 @@ On a rooted Snapdragon phone with a compatible kernel, try **Debian 13 with Anla
 
 Debian 12 and 13 keep separate accounts, apps and files. [Setup, camera, audio and display options](docs/setup.md#debian-13-and-anland)
 
+On Snapdragon 8 and 8+ Gen 1 phones with Droidspaces GPU passthrough, DroidDesk tests H.264 and VP9 decoding at startup. Chrome uses the hardware decoder if the frames match. Other phones keep the software playback path.
+
 ### Debian 12 · X11
 
 1. Install the APK and choose chroot or PRoot. Only choose chroot if you trust the apps you plan to run as root.

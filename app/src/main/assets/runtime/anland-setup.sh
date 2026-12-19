@@ -27,14 +27,54 @@ GDK_DISABLE=dmabuf
 DMD_VULKAN=off
 # End DroidDesk graphics
 ENV
-# Keep the image's launcher, IME setup and GBM shims. Force the correct RGB
-# upload path for YUV video while retaining GPU compositing.
-if grep -q '^enabled_keys=(AcceleratedVideoDecoder ' /usr/local/bin/google-chrome; then
-    sed -i -e 's/^enabled_keys=(AcceleratedVideoDecoder AcceleratedVideoDecodeLinuxGL AcceleratedVideoEncoder)/enabled_keys=(AcceleratedVideoEncoder WebRtcPipeWireCamera)/' \
-        -e 's/^defaults=()$/defaults=(--disable-accelerated-video-decode --video-threads=4)/' /usr/local/bin/google-chrome
+# Keep the image driver intact. The Taro build avoids the older Nabu-specific
+# controls that turn on an unserved metadata queue on Snapdragon 8+ Gen 1.
+va=/usr/local/lib/droiddesk-vaapi
+install -d -m 755 "$va"
+install -m 644 "$base/taro-vaapi.so" "$va/msm_drm_drv_video.so"
+install -m 755 "$base/anland-video.sh" "$va/probe"
+if [[ ${DROIDDESK_PLATFORM:-} == taro ]]; then
+    touch "$va/taro"
+else
+    rm -f "$va/taro"
 fi
-# Keep GPU compositing but avoid importing decoder YUV planes as RGB textures.
-sed -i 's/^defaults=(--disable-accelerated-video-decode --video-threads=4)$/defaults=(--disable-accelerated-video-decode --video-threads=4 --disable-gpu-memory-buffer-video-frames --enable-zero-copy)/' /usr/local/bin/google-chrome
+# The desktop starts via bash -lc. Cache only inside the current user's runtime
+# directory. A failed or timed-out probe must never keep GNOME from starting.
+cat > /etc/profile.d/droiddesk-video.sh <<'PROFILE'
+if [ "$(id -u)" = 1000 ] && [ -f /usr/local/lib/droiddesk-vaapi/taro ] && [ -d /run/user/1000 ]; then
+    dd_status=/run/user/1000/droiddesk-vaapi
+    if [ ! -f "$dd_status" ]; then
+        if timeout -k 1 8 /usr/local/lib/droiddesk-vaapi/probe >"$dd_status.log" 2>&1; then
+            echo hardware >"$dd_status"
+        else
+            echo software >"$dd_status"
+        fi
+    fi
+    if grep -qx hardware "$dd_status"; then
+        export LIBVA_DRIVER_NAME=msm_drm LIBVA_DRIVERS_PATH=/usr/local/lib/droiddesk-vaapi
+    fi
+    unset dd_status
+fi
+PROFILE
+# Keep Chrome's IME and GBM setup. Handle both a fresh image and upgrades
+# from the software workaround without accumulating flags across launches.
+chrome=/usr/local/bin/google-chrome
+if ! grep -q '^# DroidDesk decoder' "$chrome"; then
+    sed -i -E \
+        -e '/^enabled_keys=\(AcceleratedVideo(Decoder AcceleratedVideoDecodeLinuxGL AcceleratedVideoEncoder|Encoder WebRtcPipeWireCamera)\)$/c\
+# DroidDesk decoder\
+. /etc/profile.d/droiddesk-video.sh\
+enabled_keys=(AcceleratedVideoEncoder WebRtcPipeWireCamera)\
+if [[ ${LIBVA_DRIVERS_PATH:-} == /usr/local/lib/droiddesk-vaapi ]]; then\
+    enabled_keys=(AcceleratedVideoDecoder AcceleratedVideoDecodeLinuxGL "${enabled_keys[@]}")\
+fi' \
+        -e '/^defaults=\((--disable-accelerated-video-decode --video-threads=4( --disable-gpu-memory-buffer-video-frames --enable-zero-copy)?)?\)$/c\
+if [[ ${LIBVA_DRIVERS_PATH:-} == /usr/local/lib/droiddesk-vaapi ]]; then\
+    defaults=(--hardware-video-device-path=/dev/dri/renderD128 --enable-zero-copy)\
+else\
+    defaults=(--disable-accelerated-video-decode --video-threads=4 --disable-gpu-memory-buffer-video-frames --enable-zero-copy)\
+fi' "$chrome"
+fi
 # The image's desktop files point directly to /opt and skip its own wrapper.
 for f in /usr/share/applications/google-chrome.desktop /usr/share/applications/com.google.Chrome.desktop; do
     if [ -f "$f" ]; then
