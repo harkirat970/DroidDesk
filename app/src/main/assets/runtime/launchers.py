@@ -14,6 +14,7 @@ code = Path('/usr/share/code/code')
 known = {'code', 'code-insiders', 'codium', 'electron', 'discord', 'slack', 'obsidian',
          'chatgpt', 'chromium', 'chromium-browser', 'google-chrome', 'brave-browser', 'spotify'}
 runner = '/usr/bin/python3 -I /usr/local/lib/drioddesk/electron.py '
+anland = os.environ.get('DROIDDESK_ANLAND_LAUNCHERS') == '1'
 browsers = {'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'}
 vulkan_flags = (' --ozone-platform=x11 --use-gl=angle --use-angle=vulkan --enable-features=Vulkan'
                 ' --disable-vulkan-surface --ignore-gpu-blocklist --enable-gpu-rasterization')
@@ -67,7 +68,46 @@ def browser_graphics():
     return flags
 
 
+def wayland_command(line):
+    # This session already has working native browser, Qt and GL launchers.
+    # Only adapt packaged Electron bundles without a usable sandbox helper.
+    match = re.fullmatch(r'Exec=((?:/usr/bin/)?env +(?:[A-Za-z_]\w*=\S+ +)*)?("[^"]+"|\S+)(.*)', line)
+    if not match:
+        return line
+    prefix, token, args = match.groups()
+    name = token.strip('"')
+    if not re.fullmatch(r'[A-Za-z0-9_./+ -]+', name) or '--no-sandbox' in args:
+        return line
+    found = shutil.which(name, path='/usr/local/bin:/usr/bin:/bin') if '/' not in name else name
+    if not found or not Path(found).is_absolute():
+        return line
+    binary = Path(found).resolve()
+    # Some packages point their desktop file at a one-line shell trampoline
+    # next to the executable. Match only a literal, argument-preserving exec.
+    if binary.is_file() and binary.stat().st_size <= 512:
+        wrapper = re.fullmatch(
+            rb'#!/bin/sh\nexec "\$\(dirname "\$\(readlink -f "\$0"\)"\)/([A-Za-z0-9_.+ -]+)" "\$@"\n?',
+            binary.read_bytes())
+        if wrapper:
+            binary = binary.parent / wrapper[1].decode('ascii')
+    bundle = binary.parent
+    if not (binary.is_file() and (bundle / 'resources.pak').is_file() and (bundle / 'icudtl.dat').is_file()
+            and ((bundle / 'resources/app.asar').is_file() or
+                 (bundle / 'resources/app/package.json').is_file())):
+        return line
+    from electron import trusted_helper
+    if trusted_helper(bundle / 'chrome-sandbox') or not re.fullmatch(r'[A-Za-z0-9_./+ -]+', str(binary)):
+        return line
+    with binary.open('rb') as executable:
+        if executable.read(4) != b'\x7fELF':
+            return line
+    flags = '' if '--ozone-platform' in args else ' --ozone-platform=wayland'
+    return 'Exec=' + (prefix or '') + runner + '"' + str(binary) + '"' + flags + args
+
+
 def transform(line):
+    if anland:
+        return wayland_command(line)
     if not line.startswith('Exec=') or '--disable-gpu' in line or '--use-angle=' in line:
         return line
     match = re.match(r'Exec=("[^"]+"|\S+)(.*)', line)
@@ -109,18 +149,21 @@ def transform(line):
     return 'Exec=' + electron_command(path, binary) + graphics() + rest
 
 
-def session_commands():
+def session_commands(names=None):
     # Use the same commands for GNOME and its terminals. Never change the
     # program files in /usr/bin, root's PATH or the user's shell startup files.
     folder = overrides.parent / 'bin'
     folder.mkdir(exist_ok=True, mode=0o700)
-    for name in browsers | known | {'telegram-desktop', 'blender'}:
+    for name in (names if names is not None else browsers | known | {'telegram-desktop', 'blender'}):
         path = Path('/usr/bin') / name
         script = folder / name
         if not path.is_file():
             script.unlink(missing_ok=True)
             continue
         command = transform('Exec=' + str(path))[5:]
+        if anland and not command.startswith(runner):
+            script.unlink(missing_ok=True)
+            continue
         write_launcher(script, '#!/bin/sh\nexec ' + command + ' "$@"\n')
         script.chmod(0o700)
 
@@ -215,7 +258,8 @@ def write_launcher(out, text):
 
 def sync():
     keep = set()
-    if __name__ == '__main__':
+    commands = set()
+    if __name__ == '__main__' and not anland:
         for update in (session_commands, lambda: browser_shortcuts(Path.home() / '.local/share/applications'),
                        lambda: obsidian(keep)):
             try:
@@ -226,7 +270,11 @@ def sync():
         try:
             text = file.read_text()
             changed = '\n'.join(map(transform, text.splitlines())) + '\n'
-            if file.name == 'vscode.desktop' and code.is_file() and '/opt/vscode/bin/code' in text:
+            if anland and changed.rstrip() != text.rstrip():
+                changed = re.sub(r'^DBusActivatable=true$', 'DBusActivatable=false', changed, flags=re.M)
+                for entry in re.findall(r'^Exec=(?:/usr/bin/)?([a-zA-Z0-9_][a-zA-Z0-9_.+-]*)(?: |$)', text, re.M):
+                    commands.add(entry)
+            if not anland and file.name == 'vscode.desktop' and code.is_file() and '/opt/vscode/bin/code' in text:
                 changed = changed.replace('/opt/vscode/bin/code', str(code)).replace(
                     'Icon=/opt/vscode/resources/app/resources/linux/code.png', 'Icon=vscode')
                 if (source / 'com.microsoft.VSCode.desktop').exists():
@@ -241,6 +289,11 @@ def sync():
     for old in overrides.glob('*.desktop'):
         if old not in keep:
             old.unlink(missing_ok=True)
+    if anland:
+        session_commands(commands)
+        for old in (overrides.parent / 'bin').iterdir():
+            if old.name not in commands and old.is_file():
+                old.unlink()
     return False
 
 
@@ -268,8 +321,9 @@ if __name__ == '__main__':
         monitors.append(monitor)
     sync()
     try:
-        import window_fit
-        window_fit.watch()
+        if not anland:
+            import window_fit
+            window_fit.watch()
     except (ImportError, OSError, RuntimeError, TypeError) as error:
         print('Window size adjustment unavailable:', error)
     GLib.MainLoop().run()

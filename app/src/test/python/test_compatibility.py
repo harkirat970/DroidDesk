@@ -1,6 +1,6 @@
 import importlib.util
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 import tempfile
 import unittest
@@ -17,6 +17,49 @@ def module(name):
 
 
 class DesktopCompatibility(unittest.TestCase):
+    def test_wayland_electron_shortcuts(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                'XDG_RUNTIME_DIR': tmp, 'DROIDDESK_ANLAND_LAUNCHERS': '1'}), patch.dict(
+                sys.modules, {'gi': MagicMock(), 'gi.repository': MagicMock(), 'electron': module('electron')}):
+            x = module('launchers')
+            folder = Path(tmp) / 'Other App'
+            folder.mkdir()
+            (folder / 'resources').mkdir()
+            for path in ('resources/app.asar', 'icudtl.dat', 'resources.pak'):
+                (folder / path).touch()
+            target = folder / 'Other'
+            target.write_bytes(b'\x7fELF')
+            launcher = folder / 'start'
+            launcher.write_bytes(b'#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/Other" "$@"\n')
+            # Exercise Linux shortcut syntax even on a Windows test host.
+            class BundlePath(PurePosixPath):
+                def resolve(self):
+                    return self
+
+                def __getattr__(self, key):
+                    if key not in ('is_file', 'open', 'read_bytes', 'stat'):
+                        raise AttributeError(key)
+                    return getattr(folder.joinpath(*self.parts[3:]), key)
+
+            x.Path = BundlePath
+            executable = '/opt/Other App/Other'
+            with patch.object(x.shutil, 'which', return_value='/opt/Other App/start'):
+                desktop = 'Exec=env APP_LANG=en other --new-window %U'
+                result = x.transform(desktop)
+                self.assertIn('env APP_LANG=en ' + x.runner, result)
+                self.assertTrue(result.endswith(f'"{executable}" --ozone-platform=wayland --new-window %U'))
+                self.assertEqual(x.transform(result), result)
+                self.assertNotIn('--no-sandbox', result)
+                self.assertEqual(x.transform('Icon=other'), 'Icon=other')
+                with patch('electron.trusted_helper', return_value=True):
+                    self.assertEqual(x.transform(desktop), desktop)
+                launcher.write_bytes(b'#!/bin/sh\nexport CUSTOM=1\nexec Other "$@"\n')
+                self.assertEqual(x.transform(desktop), desktop)
+            native = f'Exec="{executable}" --ozone-platform=x11 %F'
+            self.assertEqual(x.transform(native), f'Exec={x.runner}"{executable}" --ozone-platform=x11 %F')
+            (folder / 'resources/app.asar').unlink()
+            self.assertEqual(x.transform(native), native)
+
     def test_window_limits(self):
         x = module('window_fit')
         h = x.Hints(flags=16, min_w=2020, min_h=1016)

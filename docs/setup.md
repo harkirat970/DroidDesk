@@ -21,6 +21,12 @@ Press Home to switch apps without closing Debian. Swiping DroidDesk away in Rece
 - **Video decoding** — Restart Debian 13 after updating. On Taro devices with Droidspaces GPU passthrough, the desktop tests H.264 and VP9 against software reference frames. Run `cat /run/user/1000/droiddesk-vaapi` in GNOME Terminal to check the result. A missing file means the check did not run. A failed check keeps Chrome on software decoding. For a playing video, open `chrome://media-internals` and check the decoder under that player. AV1 still uses software. See the [driver notes](../third_party/dmd/README.md).
 - **Maintenance** — Use **Settings → Debian 13 · Anland** for account changes or to remove only this installation. Deletion permanently removes files from that workspace.
 
+### Electron apps on Debian 13
+
+On kernels without user namespaces, some native Electron packages fail with “No usable sandbox”. DroidDesk creates session shortcuts for detected bundles and uses the installed Chrome or Chromium sandbox helper. Open the app from the GNOME grid. Shortcuts refresh when Debian installs or removes apps. The original package stays in place.
+
+This covers standard Electron executables and simple launch scripts like ChatGPT’s. Custom wrappers, AppImages and Flatpak packages can have different requirements. If both the helper and user namespaces are unavailable, the launcher leaves the sandbox enabled and the app may still fail to start.
+
 ## Build
 
 Open this directory in Android Studio. Use JDK 17, the included Gradle wrapper, SDK Platform 36, and Build Tools 35.0.0. Sync, select the `app` configuration and your phone, and press Run. The debug APK is `app/build/outputs/apk/debug/app-debug.apk`.

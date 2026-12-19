@@ -36,6 +36,27 @@ cat > "$ext/stylesheet.css" <<'CSS'
 CSS
 install -m 755 "$base/steam-client.sh" /usr/local/bin/androix-steam
 install -m 755 "$base/proton.py" "$base/steam-install.py" /usr/local/lib/drioddesk/
+install -m 644 "$base/launchers.py" "$base/electron.py" /usr/local/lib/drioddesk/
+# Put temporary launchers ahead of packaged entries for the desktop user only.
+# Don't modify installed packages or add a user-writable directory to root's PATH.
+cat > /etc/profile.d/droiddesk-launchers.sh <<'PROFILE'
+if [ "$(id -u)" = 1000 ] && [ "${XDG_RUNTIME_DIR:-}" = /run/user/1000 ]; then
+    dd_launchers=$XDG_RUNTIME_DIR/drioddesk
+    export DROIDDESK_ANLAND_LAUNCHERS=1
+    case ":${XDG_DATA_DIRS:-}:" in
+        *:"$dd_launchers":*) ;;
+        *) export XDG_DATA_DIRS="$dd_launchers:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
+    esac
+    case ":$PATH:" in
+        *:"$dd_launchers/bin":*) ;;
+        *) export PATH="$dd_launchers/bin:$PATH" ;;
+    esac
+    if [ ! -d "$dd_launchers/bin" ]; then
+        /usr/bin/python3 -E -s /usr/local/lib/drioddesk/launchers.py --sync || echo 'Could not prepare app shortcuts.' >&2
+    fi
+    unset dd_launchers
+fi
+PROFILE
 # Repaint the entire composited target. Old producer buffers sometimes contain
 # an unrelated frame. Use Mesa GL for GTK and Chrome on these KGSL drivers.
 sed -i '/^# DroidDesk graphics$/,/^# End DroidDesk graphics$/d' /etc/environment

@@ -10,8 +10,8 @@ android {
         applicationId = "dev.androix.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.10.1"
+        versionCode = 23
+        versionName = "0.10.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {

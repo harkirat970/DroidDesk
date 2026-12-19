@@ -74,6 +74,7 @@ exec runuser -u "$user" -- env XDG_RUNTIME_DIR=/run/user/1000 dbus-run-session -
     set +a
     unset DISPLAY PULSE_SERVER
     export WAYLAND_DISPLAY=wayland-0
+    . /etc/profile.d/droiddesk-launchers.sh
     dbus-update-activation-environment --all
     pipewire &
     wireplumber &

@@ -2,6 +2,9 @@
 set -eu
 cd "$HOME"
 mkdir -p ~/.config
+. /etc/profile.d/droiddesk-launchers.sh
+dbus-update-activation-environment --systemd PATH XDG_DATA_DIRS 2>/dev/null || true
+/usr/bin/python3 -E -s /usr/local/lib/drioddesk/launchers.py &
 # Session bus and PipeWire sockets become ready independently of the broker.
 for i in {1..100}; do
     gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
