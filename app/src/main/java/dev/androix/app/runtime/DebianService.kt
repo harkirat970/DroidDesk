@@ -38,6 +38,7 @@ class DebianService : Service() {
     private var pidNamespace = true
     private var removing = false
     private var wayland = false
+    private var stopWithDesktopTask = false
 
     override fun onBind(intent: Intent?) = null
     override fun onCreate() {
@@ -83,6 +84,7 @@ class DebianService : Service() {
             "${size.width}x${size.height}"
         } else requestedResolution
         cancelled.set(false)
+        stopWithDesktopTask = action == START13 || action == START || action == SHELL || action == VM
         if (!removing) File(control, "stop").delete()
         RuntimeStore.refresh(this)
         val stage = when {
@@ -559,6 +561,13 @@ class DebianService : Service() {
         if (RuntimeStore.state.value.busy) RuntimeStore.change { it.copy(desktop = false, stage = "Stopping…", progress = null) }
         if (::control.isInitialized) File(control, "stop").writeText("stop")
     }
+    // Opening Anland or pressing Home only backgrounds the activity. Swiping
+    // DroidDesk out of Recents ends a session, never a package installation.
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (stopWithDesktopTask && job?.isActive == true) requestStop()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() { requestStop(); scope.cancel(); wake?.let { if (it.isHeld) it.release() }; super.onDestroy() }
     override fun onTimeout(startId: Int, fgsType: Int) { requestStop(); stopSelf() }
 

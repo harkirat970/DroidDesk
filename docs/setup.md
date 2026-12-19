@@ -13,6 +13,8 @@ Choose **Desktop → Set up Debian 13**. This downloads a [third-party GNOME Way
 
 Use **Start Debian 13 → Open Anland** each time. The regular Anland launcher uses a different socket from Droidspaces. If you return to Android, tap **Open Anland** to reconnect. Use **Stop Debian 13** in DroidDesk before switching runtimes or managing the account. Debian 12 stays separate, including its Shell tab, apps, accounts and keyring.
 
+Press Home to switch apps without closing Debian. Swiping DroidDesk away in Recents ends the session, so save your work first. If Android kills DroidDesk, Debian 13 in Droidspaces also shuts down after about 12 seconds of missed updates while the phone is awake.
+
 - **Camera and mic** — Open **Anland Settings → Connection** and turn on the forwarding switches you want. Approve Android permissions, then stop and start Debian 13. Choose the Anland camera or microphone in your Linux app. Camera availability depends on PipeWire support.
 - **Display** — GNOME uses 200% scale on a supported new single display. Adjust it under **GNOME Settings → Displays**. Anland controls the output resolution. On supported phones **Settings → Debian 13 · Anland** can request a higher minimum refresh rate during the next session. Auto leaves Android alone. Higher settings use root, affect the entire display while Anland has focus, and may increase battery use. The phone can still cap the rate.
 - **Steam and media** — Enable **Install Steam ARM64** in DroidDesk Settings before startup. Open Steam from the app grid to complete Valve's update. Codecs and selected packages install in the background. Wait for downloads to finish before stopping. Some games require separate ARM64 Steam runtimes.

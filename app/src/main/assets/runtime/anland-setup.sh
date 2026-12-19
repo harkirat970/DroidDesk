@@ -4,6 +4,26 @@ set -eu
 grep -q '^13' /etc/debian_version
 test -x /usr/local/bin/start-desktop-session
 base=/run/androix
+# Droidspaces may outlive both the Android service and its su process.
+# Install this before systemd boots, including on existing Trixie desktops.
+if [[ -v DROIDDESK_PLATFORM ]]; then
+    units=/etc/systemd/system
+    install -d "$units/multi-user.target.wants"
+    cat > "$units/droiddesk-session.service" <<'UNIT'
+[Unit]
+Description=Stop the DroidDesk container when Android ends its session
+ConditionPathExists=/run/androix/container-watchdog.sh
+After=local-fs.target
+Before=desktop-session.service
+[Service]
+ExecStart=/bin/bash /run/androix/container-watchdog.sh anland
+Restart=on-failure
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+UNIT
+    ln -sfn ../droiddesk-session.service "$units/multi-user.target.wants/droiddesk-session.service"
+fi
 ext=/usr/share/gnome-shell/extensions/phone-grid@droiddesk
 install -d -m 755 "$ext" /usr/local/lib/drioddesk /usr/local/bin
 install -m 644 "$base/grid48.js" "$ext/extension.js"

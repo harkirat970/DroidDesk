@@ -126,6 +126,8 @@ exec </dev/null
 # Android suspend or a wall-clock correction is not a crashed service.
 PREVIOUS=
 MISSED=0
+LIMIT=46
+if [ "$ANLAND" = 1 ]; then LIMIT=12; fi
 while kill -0 "$CHILD" 2>/dev/null; do
     [ ! -e "$CONTROL/stop" ] || exit 130
     if [ "$KEYBOARD_ROOT" -ef "$ROOT" ] && [ "$KEYBOARD_ROOT/run/androix" -ef "$CONTROL" ]; then
@@ -139,7 +141,7 @@ while kill -0 "$CHILD" 2>/dev/null; do
     LAST=$(cat "$CONTROL/heartbeat" 2>/dev/null || echo 0)
     if [ "$LAST" = "$PREVIOUS" ]; then MISSED=$((MISSED + 1)); else MISSED=0; fi
     PREVIOUS=$LAST
-    [ "$MISSED" -le 45 ] || exit 131
+    [ "$MISSED" -lt "$LIMIT" ] || exit 131
     sleep 1
 done
 wait "$CHILD"

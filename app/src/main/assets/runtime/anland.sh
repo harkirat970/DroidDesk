@@ -24,6 +24,8 @@ install_extras() {
     "${apt[@]}" update && "${apt[@]}" install --no-remove --no-install-recommends -y "${missing[@]}"
 }
 if [ "${ANDROIX_CONTAINER:-0}" = 1 ]; then
+    systemctl start droiddesk-session.service
+    systemctl is-active --quiet droiddesk-session.service || { echo 'Debian session monitor unavailable.'; exit 77; }
     # Android kernels can omit user namespaces. Keep the units' remaining
     # isolation settings and scope this change to the current container boot.
     if ! unshare -U true 2>/dev/null; then
