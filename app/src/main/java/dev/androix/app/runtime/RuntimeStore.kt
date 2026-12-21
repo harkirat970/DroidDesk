@@ -16,7 +16,12 @@ data class RuntimeState(
     val removing: Boolean = false, val removable: Boolean = false,
     val waylandInstalled: Boolean = false, val waylandRemovable: Boolean = false,
     val anlandSocket: String? = null,
+    val waylandSession: Boolean = false,
 )
+
+private val terminalFormatting = Regex("""\x1B\[[0-9;:?]*[A-Za-z]""")
+
+internal fun readableSessionLog(raw: String) = raw.replace(terminalFormatting, "").replace("\r\n", "\n")
 
 object RuntimeStore {
     @Volatile var visible = false

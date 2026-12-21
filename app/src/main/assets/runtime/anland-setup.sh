@@ -74,6 +74,17 @@ va=/usr/local/lib/droiddesk-vaapi
 install -d -m 755 "$va"
 install -m 644 "$base/taro-vaapi.so" "$va/msm_drm_drv_video.so"
 install -m 755 "$base/anland-video.sh" "$va/probe"
+install -m 644 "$base/vp9-altref.webm" "$va/vp9-altref.webm"
+# Remove the experimental compositor-only override on upgraded test installs.
+rm -f /etc/systemd/user/org.gnome.Shell@wayland.service.d/90-droiddesk.conf
+dropin=/etc/systemd/system/desktop-session.service.d
+if [[ -v DROIDDESK_PLATFORM ]]; then
+    install -d -m 755 "$dropin"
+    cat > "$dropin/90-droiddesk.conf" <<'UNIT'
+[Service]
+ExecStartPre=/bin/bash -c 'if [ -e /run/androix/waiting-for-anland ]; then for i in {1..200}; do [ -e /run/androix/waiting-for-anland ] || break; [ ! -e /run/androix/stop ] || exit 0; sleep .1; done; sleep 1; fi'
+UNIT
+fi
 if [[ ${DROIDDESK_PLATFORM:-} == taro ]]; then
     touch "$va/taro"
 else

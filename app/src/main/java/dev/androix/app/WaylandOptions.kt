@@ -27,6 +27,7 @@ internal fun WaylandOptions(state: RuntimeState, container: Boolean, link: (Stri
     val deleting = action == DebianService.REMOVE13
     val ready = state.waylandInstalled
     val enabled = !state.busy
+    var showGuide by remember { mutableStateOf(!ready) }
     val heading = when {
         installing -> "Install Debian 13"
         deleting -> "Delete Debian 13?"
@@ -62,20 +63,26 @@ internal fun WaylandOptions(state: RuntimeState, container: Boolean, link: (Stri
                 }
                 Text("From the next start, root temporarily requests this minimum for the whole display while Anland is in front. Android may cap it. Auto leaves your settings alone.", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
-                Text("1. Install Anland 5.x and allow it root access. " +
-                    (Anland.version(context)?.let { "Detected $it." } ?: "No companion detected."))
-                TextButton(onClick = { link(Anland.RELEASES) }) { Text("Get Anland 5.24 ↗") }
-                Text(if (container) "2. Enable GPU passthrough in Droidspaces options. Droidspaces starts its own daemon."
-                    else "2. Install the anland-daemon module in your root manager and reboot. Chroot uses the default display socket.")
-                Text("3. From Home, tap Start Debian 13, then Open Anland. Use this button each time so Anland connects to the right desktop.")
-                Text("4. Return to DroidDesk to stop it. Start GNOME opens Debian 12 again.")
-                Text("For calls, open Anland Settings → Connection. Turn on the camera and microphone switches, allow Android permissions and reconnect.")
+                TextButton(onClick = { showGuide = !showGuide }) {
+                    Text(if (showGuide) "Hide setup steps" else "Setup and troubleshooting")
+                }
+                if (showGuide) {
+                    Text("1. Install Anland 5.x and allow root access. " +
+                        (Anland.version(context)?.let { "Detected $it." } ?: "No companion detected."))
+                    TextButton(onClick = { link(Anland.RELEASES) }) { Text("Get Anland 5.24 ↗") }
+                    Text(if (container) "2. Enable GPU passthrough in Droidspaces options. Droidspaces starts its own daemon."
+                        else "2. Install the anland-daemon module in your root manager and reboot.")
+                    Text("3. On the Debian 13 card, tap Start desktop, then Open Anland. Return here to stop the session.")
+                    TextButton(onClick = { link(Anland.GUIDE) }) { Text("Anland setup guide ↗") }
+                }
+                Text("For calls, enable camera and microphone in Anland → Connection, allow Android permissions and reconnect.",
+                    style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = {
                     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_MAIN)
                         .setClassName("com.anland.consumer", "com.anland.consumer.SettingsActivity")) }
                         .onFailure { link(Anland.GUIDE) }
                 }) { Text("Open Anland Settings ↗") }
-                TextButton(onClick = { link(Anland.GUIDE) }) { Text("Anland setup guide ↗") }
+                HorizontalDivider()
                 if (!enabled) Text("Stop the current desktop before making changes.")
                 else if (!ready && !state.installed) Text("Install the Droidspaces engine first for its XZ tools.")
                 if (ready) TextButton(enabled = enabled, onClick = { action = DebianService.PASSWORD13 }) { Text(if (login == null) "Register your account" else "Change Debian 13 password") }
@@ -92,22 +99,4 @@ internal fun WaylandOptions(state: RuntimeState, container: Boolean, link: (Stri
             else -> TextButton(enabled = enabled, onClick = { action = DebianService.INSTALL13 }) { Text("Install Debian 13") }
         }
     }, dismissButton = { TextButton(onClick = close) { Text(if (action.isEmpty()) "Done" else "Cancel") } })
-}
-
-@Composable
-internal fun WaylandCard(installed: Boolean, start: () -> Unit) {
-    Card(onClick = start, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 164.dp)) {
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.debian13), null,
-                Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Debian 13", style = MaterialTheme.typography.headlineMedium, color = androidx.compose.ui.graphics.Color.White)
-                Text("Trixie · GNOME Wayland", color = androidx.compose.ui.graphics.Color(0xFFD3EFFF))
-                Button(onClick = start, colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFD3EFFF),
-                    contentColor = androidx.compose.ui.graphics.Color(0xFF04243A))) {
-                    Text(if (installed) "Start Debian 13" else "Set up Debian 13")
-                }
-            }
-        }
-    }
 }

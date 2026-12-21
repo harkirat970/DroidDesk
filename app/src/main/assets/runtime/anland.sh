@@ -58,6 +58,14 @@ if [ "${ANDROIX_CONTAINER:-0}" = 1 ]; then
 fi
 /bin/bash /run/androix/anland-setup.sh
 
+if [ -e /run/androix/waiting-for-anland ]; then
+    for i in {1..200}; do
+        [ -e /run/androix/waiting-for-anland ] || break
+        [ ! -e /run/androix/stop ] || exit 0
+        sleep .1
+    done
+    sleep 1
+fi
 # Only the node copies in our private /dev receive the Debian group.
 chgrp droidspaces-gpu /dev/dri/renderD128 /dev/kgsl-3d0
 chmod 660 /dev/dri/renderD128 /dev/kgsl-3d0

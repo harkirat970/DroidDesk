@@ -4,6 +4,8 @@ app/src/main/assets/runtime/*.py text eol=lf
 app/src/main/assets/runtime/*.js text eol=lf
 gradlew text eol=lf
 third_party/dmd/build.sh text eol=lf
+third_party/dmd/*.sed text eol=lf
+*.webm binary
 gradlew.bat text eol=crlf
 *.so binary
 *.jar binary

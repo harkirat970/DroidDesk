@@ -92,7 +92,8 @@ class DebianService : Service() {
             proot -> "Starting PRoot"
             else -> "Requesting root access"
         }
-        RuntimeStore.change { it.copy(busy = true, removing = removing, error = null, log = "", anlandSocket = null, nativeDisplay = action != VM && !wayland, stage = stage, progress = null) }
+        RuntimeStore.change { it.copy(busy = true, removing = removing, error = null, log = "", anlandSocket = null,
+            waylandSession = wayland, nativeDisplay = action != VM && !wayland, stage = stage, progress = null) }
         RuntimeStore.change { it.copy(sessionResolution = resolution) }
         val notification = notification(when (action) {
             INSTALL, INSTALL13 -> "Installing Debian + GNOME"
@@ -141,6 +142,7 @@ class DebianService : Service() {
                             check(support.available) { support.detail }
                             check(File(control, "graphics").readText() == "auto") { "Enable GPU passthrough in Droidspaces options." }
                         }
+                        File(control, "waiting-for-anland").writeText("1")
                         RuntimeStore.change { it.copy(stage = "Starting Anland") }
                         val request = getSharedPreferences("androix", MODE_PRIVATE).getInt("waylandHz", 0)
                         if (request > 0) RuntimeStore.log("Anland requested $request Hz. Check the current rate in GNOME Displays.")
@@ -238,7 +240,8 @@ class DebianService : Service() {
                     job = null
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf(startId)
-                    RuntimeStore.change { it.copy(busy = false, removing = false, desktop = false, anlandSocket = null, shellReady = false, steamFocus = false, progress = null) }
+                    RuntimeStore.change { it.copy(busy = false, removing = false, desktop = false, anlandSocket = null,
+                        waylandSession = false, shellReady = false, steamFocus = false, progress = null) }
                 }
             }
         }
@@ -268,11 +271,13 @@ class DebianService : Service() {
     private suspend fun prepareControl(resolution: String) {
         Os.chmod(control.path, 493)
         if (wayland) {
-            val decoder = File(control, "taro-vaapi.so")
-            assets.open("runtime/taro-vaapi.so").use { input ->
-                decoder.outputStream().use { output -> input.copyTo(output) }
+            for (asset in listOf("taro-vaapi.so", "vp9-altref.webm")) {
+                val file = File(control, asset)
+                assets.open("runtime/$asset").use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+                Os.chmod(file.path, 420)
             }
-            Os.chmod(decoder.path, 420)
         }
         if (wayland) for (name in listOf("anland-install.sh", "anland.sh", "anland-setup.sh", "anland-video.sh", "anland-user.sh", "anland-scale.py", "grid48.js", "anland-rate.sh")) {
             val script = assets.open("runtime/$name").bufferedReader().use { it.readText() }

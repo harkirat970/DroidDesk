@@ -28,6 +28,8 @@ object Anland {
             putExtra("window_name", "DroidDesk · Debian 13")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         })
+        // Let the compositor start with the consumer's actual orientation.
+        File(directory(context), "control/waiting-for-anland").delete()
     }
 
     suspend fun problem(context: Context, container: Boolean): String? {

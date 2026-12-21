@@ -26,8 +26,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun GlassDock(source: GraphicsLayer, sourceOrigin: Offset, reduced: Boolean, content: @Composable () -> Unit) {
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val shader = remember {
-        if (Build.VERSION.SDK_INT >= 33) RuntimeShader("""
+    val shader = remember(reduced) {
+        if (!reduced && Build.VERSION.SDK_INT >= 33) RuntimeShader("""
             uniform shader content;
             uniform float2 size;
             half4 main(float2 p) {
@@ -45,8 +45,9 @@ fun GlassDock(source: GraphicsLayer, sourceOrigin: Offset, reduced: Boolean, con
             }
         """.trimIndent()) else null
     }
-    val effect = remember(shader) {
-        if (Build.VERSION.SDK_INT >= 33 && shader != null) android.graphics.RenderEffect.createChainEffect(
+    val effect = remember(shader, reduced) {
+        if (reduced) null
+        else if (Build.VERSION.SDK_INT >= 33 && shader != null) android.graphics.RenderEffect.createChainEffect(
             android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content"),
             android.graphics.RenderEffect.createBlurEffect(8f, 8f, android.graphics.Shader.TileMode.CLAMP)
         ).asComposeRenderEffect()

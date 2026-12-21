@@ -44,6 +44,10 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -139,6 +143,15 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     }
     var clipboardSharing by remember { mutableStateOf(prefs.getBoolean("clipboard", false)) }
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    var parentPage by rememberSaveable { mutableStateOf(Page.SETTINGS) }
+    var settingsQuery by rememberSaveable { mutableStateOf("") }
+    val isDetails = page == Page.APPEARANCE || page == Page.DEVICE || page == Page.LOGS || page == Page.VM
+    fun details(destination: Page) {
+        parentPage = page
+        page = destination
+    }
+    val scrolls = Page.entries.associateWith { key(it) { rememberScrollState() } }
+    val pageScroll = scrolls.getValue(page)
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var keyboardRequest by remember { mutableIntStateOf(0) }
     var report by remember { mutableStateOf<DeviceReport?>(null) }
@@ -181,7 +194,11 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var mirrorSheet by rememberSaveable { mutableStateOf(false) }
     var mirrorError by remember { mutableStateOf<String?>(null) }
     var notificationInfo by remember { mutableStateOf<String?>(null) }
-    val runtime by RuntimeStore.state.collectAsStateWithLifecycle()
+    // Only Activity needs the live log. Don't invalidate the desktop for every line of package output.
+    val session = RuntimeStore.state.collectAsStateWithLifecycle()
+    val runtime by remember(session) {
+        derivedStateOf(structuralEqualityPolicy()) { session.value.copy(log = "") }
+    }
     DisposableEffect(runtime.desktop, linkedVolume, sound) {
         val activity = context as ComponentActivity
         if (runtime.desktop && sound && linkedVolume)
@@ -233,7 +250,8 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             catch (e: Exception) { scanError = e.message }
         }
     }
-    LaunchedEffect(Unit) { RuntimeStore.refresh(context); scan() }
+    LaunchedEffect(Unit) { RuntimeStore.refresh(context) }
+    LaunchedEffect(page) { if (page == Page.DEVICE && report == null) scan() }
     LaunchedEffect(desktopExitRequest) {
         if (desktopExitRequest > 0) { fullscreen = false; page = Page.DESKTOP }
     }
@@ -270,14 +288,40 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         if (page == Page.DESKTOP || page == Page.SHELL) pageFade.snapTo(1f)
         else { pageFade.snapTo(.65f); pageFade.animateTo(1f, tween(180)) }
     }
-    BackHandler(page !in listOf(Page.HOME)) {
-        if (immersive) fullscreen = false
-        else page = if (page in listOf(Page.APPEARANCE, Page.DEVICE, Page.LOGS, Page.VM)) Page.SETTINGS else Page.HOME
+    BackHandler(page != Page.HOME) {
+        when {
+            immersive -> fullscreen = false
+            isDetails -> page = parentPage
+            page == Page.SETTINGS && settingsQuery.isNotEmpty() -> settingsQuery = ""
+            else -> page = Page.HOME
+        }
     }
     DroidDeskTheme(appearance) {
+        val allowWayland = runtimeMode != "PROOT" && "arm64-v8a" in Build.SUPPORTED_ABIS
+        val primary = runtime.primaryWorkspace(allowWayland)
+        val art = rememberDesktopArt(allowWayland && !setup && (page == Page.DESKTOP ||
+            (page == Page.HOME && primary == Workspace.TRIXIE)))
+        val start13: () -> Unit = {
+            when {
+                runtime.anlandSocket != null -> openAnland()
+                runtime.waylandInstalled -> {
+                    page = Page.DESKTOP
+                    launch(DebianService.START13, "")
+                }
+                else -> waylandOptions = true
+            }
+        }
+        val light = MaterialTheme.colorScheme.background.luminance() > .5f
+        DisposableEffect(activityWindow, light) {
+            val bars = WindowCompat.getInsetsController(activityWindow, activityWindow.decorView)
+            bars.isAppearanceLightStatusBars = light
+            bars.isAppearanceLightNavigationBars = light
+            onDispose { }
+        }
         val backdrop = rememberGraphicsLayer()
         var sourceOrigin by remember { mutableStateOf(Offset.Zero) }
         val glass = appearance == Appearance.GLASS
+        val useBackdrop = glass && !reduced && Build.VERSION.SDK_INT >= 31 && page != Page.DESKTOP && page != Page.SHELL
         Surface(color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)))) {
                 Box(Modifier.fillMaxSize().onGloballyPositioned { sourceOrigin = it.positionInRoot() }
@@ -285,28 +329,27 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                     .drawWithContent {
                         // WebView's accelerated canvas must render directly. Recording it
                         // into the glass backdrop can leave only its grey background visible.
-                        if (page == Page.DESKTOP || !glass || reduced) drawContent()
+                        if (!useBackdrop) drawContent()
                         else { backdrop.record { this@drawWithContent.drawContent() }; drawLayer(backdrop) }
                     }) {
-                    if (glass && page == Page.HOME) Box(Modifier.fillMaxWidth().height(360.dp)
-                        .background(Brush.radialGradient(listOf(Color(0xFF111020), Color.Black), center = Offset(800f, 200f), radius = 700f)))
-                    if (page == Page.SHELL) {
+                    if (page == Page.SHELL && primary == Workspace.TRIXIE && runtime.username == null && (!runtime.busy || runtime.desktop)) {
+                        Column(Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(28.dp).padding(bottom = dockPadding),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(44.dp))
+                            Text("Debian 13 terminal", style = MaterialTheme.typography.headlineSmall)
+                            Text("Open Terminal in GNOME through Anland. The built-in shell uses Debian 12.",
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(onClick = start13) { Text(if (runtime.desktop) "Open Anland" else "Start Debian 13") }
+                        }
+                    } else if (page == Page.SHELL) {
                         DebianShell(shell, when {
                             runtime.busy -> runtime.stage
-                            runtime.username == null -> "Finish Debian setup on Home first."
+                            runtime.username == null -> "Finish Debian 12 setup on Desktop first."
                             else -> "Run commands without starting GNOME."
                         }, !runtime.busy && runtime.username != null, { launch(DebianService.SHELL, "") },
                             !runtime.desktop, { DebianService.launch(context, DebianService.STOP) },
                             Modifier.fillMaxSize().padding(bottom = dockPadding))
-                    } else if (page == Page.DESKTOP && runtime.anlandSocket != null) {
-                        Column(Modifier.align(Alignment.Center).padding(24.dp).padding(bottom = dockPadding),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text("Debian 13 · Wayland", style = MaterialTheme.typography.headlineSmall)
-                            Caption("Allow Anland root access when prompted. Return here to stop the desktop.")
-                            Button(onClick = { openAnland() }) { Text("Open Anland") }
-                            TextButton(onClick = { DebianService.launch(context, DebianService.STOP) }) { Text("Stop Debian 13") }
-                        }
-                    } else if (page == Page.DESKTOP && runtime.desktop) {
+                    } else if (page == Page.DESKTOP && runtime.desktop && runtime.anlandSocket == null) {
                         Column(Modifier.fillMaxSize().padding(bottom = if (immersive) 0.dp else dockPadding)) {
                             if (!immersive) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (runtime.nativeDisplay) IconButton(onClick = { displaySheet = true }) { Icon(Icons.Rounded.Tune, "Display settings") }
@@ -328,159 +371,176 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                             else DesktopViewer(Modifier.fillMaxSize(), fullscreen = immersive)
                         }
                     } else Column(Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxSize()
-                        .verticalScroll(key(page) { rememberScrollState() }).padding(horizontal = 20.dp).padding(top = if (compact) 4.dp else 14.dp, bottom = dockPadding + 18.dp),
+                        .verticalScroll(pageScroll).padding(horizontal = 20.dp).padding(top = if (compact) 4.dp else 14.dp, bottom = dockPadding + 18.dp),
                         verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 18.dp)) {
-                        if (page in listOf(Page.APPEARANCE, Page.DEVICE, Page.LOGS, Page.SHELL, Page.VM)) {
-                            TextButton(onClick = { page = if (page == Page.SHELL) Page.HOME else Page.SETTINGS }, contentPadding = PaddingValues(0.dp)) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, null); Spacer(Modifier.width(6.dp)); Text(if (page == Page.SHELL) "Home" else "Settings")
+                        if (isDetails) {
+                            TextButton(onClick = { page = parentPage }, contentPadding = PaddingValues(0.dp)) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, null); Spacer(Modifier.width(6.dp)); Text(parentPage.title)
                             }
                         }
                         when (page) {
                             Page.HOME, Page.DESKTOP -> {
+                                val home = page == Page.HOME
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Title(if (page == Page.HOME) "DroidDesk" else "Desktop", "")
+                                    Title(if (home) "DroidDesk" else "Desktop", "")
                                     Spacer(Modifier.weight(1f))
-                                    IconButton(onClick = { page = Page.LOGS }) {
-                                        Icon(Icons.Rounded.History, "Activity log", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    FilledIconButton(onClick = { details(Page.LOGS) }, colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface)) {
+                                        Icon(Icons.Rounded.History, "Activity log", modifier = Modifier.size(22.dp))
                                     }
                                 }
-                                val show13 = runtimeMode != "PROOT" && !runtime.busy
-                                val start13 = {
-                                    if (runtime.waylandInstalled) {
-                                        page = Page.DESKTOP
-                                        launch(DebianService.START13, "")
-                                    } else waylandOptions = true
-                                }
-                                if (show13 && page == Page.HOME && runtime.waylandInstalled) WaylandCard(true, start13)
-                                Hero(runtime, compact) {
+                                val start12 = {
                                     when {
-                                        runtime.anlandSocket != null -> openAnland()
+                                        runtime.shellReady -> page = Page.SHELL
                                         runtime.desktop -> page = Page.DESKTOP
                                         runtime.installed -> launch(DebianService.START, "")
                                         else -> setup = true
                                     }
                                 }
-                                if (show13 && (page == Page.DESKTOP || !runtime.waylandInstalled))
-                                    WaylandCard(runtime.waylandInstalled, start13)
-                                if ((runtime.busy && !runtime.desktop) || runtime.error != null) {
-                                    StatusCard(runtime, { page = Page.LOGS }, { DebianService.launch(context, DebianService.STOP) })
+                                val stop = { DebianService.launch(context, DebianService.STOP) }
+                                val desktops = if (home || runtime.busy || !allowWayland) listOf(primary)
+                                    else listOf(Workspace.BOOKWORM, Workspace.TRIXIE)
+                                desktops.forEach { desktop ->
+                                    val is13 = desktop == Workspace.TRIXIE
+                                    WorkspaceCard(desktop, runtime, art, compact,
+                                        open = if (is13) start13 else start12,
+                                        options = { if (is13) waylandOptions = true else displaySheet = true },
+                                        stop = { stop() })
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    QuickAction("Display", "$zoom% · " + if (refresh > 0) "$refresh Hz" else "System", Icons.Rounded.Tune, Modifier.weight(1f)) { displaySheet = true }
-                                    QuickAction("This phone", report?.soc ?: "Hardware", Icons.Rounded.Memory, Modifier.weight(1f)) { page = Page.DEVICE }
+                                if ((runtime.busy && !runtime.desktop && !runtime.shellReady) || runtime.error != null) {
+                                    StatusCard(runtime, { details(Page.LOGS) }, { stop() })
                                 }
-                                if (runtime.desktop) TextButton(onClick = { DebianService.launch(context, DebianService.STOP) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                                    Text("Stop desktop", color = MaterialTheme.colorScheme.error)
+                                if (home) {
+                                    val mode = when (runtimeMode) {
+                                        "DROIDSPACES" -> "Droidspaces"
+                                        "PROOT" -> "PRoot"
+                                        else -> "Chroot"
+                                    }
+                                    val wayland = primary == Workspace.TRIXIE
+                                    val hz = if (wayland) prefs.getInt("waylandHz", 0) else activeRate
+                                    val rate = if (hz > 0) "$hz Hz" else "Auto"
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        QuickAction(if (wayland) "Anland" else "Display",
+                                            if (wayland) "Wayland · $rate" else "$zoom% · $rate",
+                                            Icons.Rounded.Tune, Modifier.weight(1f)) {
+                                            if (wayland) waylandOptions = true else displaySheet = true
+                                        }
+                                        if (runtime.busy) {
+                                            QuickAction("Activity", mode, Icons.Rounded.ReceiptLong, Modifier.weight(1f)) { details(Page.LOGS) }
+                                        } else {
+                                            QuickAction("Runtime", mode, Icons.Rounded.Layers, Modifier.weight(1f)) { runtimeSheet = true }
+                                        }
+                                    }
+                                    PhoneOverview { details(Page.DEVICE) }
+                                    if (!runtime.busy && allowWayland && runtime.waylandInstalled && runtime.installed) {
+                                        SettingsGroup { SettingsRow(Icons.Outlined.DesktopWindows, "Debian 12", "Bookworm · GNOME X11") { page = Page.DESKTOP } }
+                                    }
                                 }
                             }
                             Page.SETTINGS -> {
                                 Title("Settings", "")
-                                Label("PERSONALIZE")
-                                SettingsGroup {
-                                    SettingsRow(Icons.Rounded.Tune, "Display", "Resolution, scale and refresh rate") { displaySheet = true }
-                                    if (runtimeMode != "PROOT") SettingsRow(Icons.Rounded.Layers, "Debian 13 · Anland",
-                                        if (runtime.waylandInstalled) "Wayland setup and account" else "Install a separate Wayland desktop") { waylandOptions = true }
-                                    SettingsSwitch(Icons.Rounded.BatteryChargingFull, "Keep screen awake", "While DroidDesk is visible", keepAwake) { keepAwake = it; prefs.edit().putBoolean("keepAwake", it).apply() }
-                                    SettingsRow(Icons.Rounded.Layers, "Runtime", when (runtimeMode) { "PROOT" -> "PRoot · no root"; "DROIDSPACES" -> "Droidspaces · optional"; else -> "Chroot · root required" }) {
-                                        if (!runtime.busy) runtimeSheet = true
+                                SearchableSettings(settingsQuery, { settingsQuery = it }) {
+                                    group("PERSONALIZE") {
+                                        row(Icons.Rounded.Tune, "Debian 12 display", "Resolution, scale and refresh rate") { displaySheet = true }
+                                        if (allowWayland) row(Icons.Rounded.Layers, "Debian 13 · Anland",
+                                            if (runtime.waylandInstalled) "Wayland display, refresh rate and account" else "Install a separate Wayland desktop") { waylandOptions = true }
+                                        toggle(Icons.Rounded.BatteryChargingFull, "Keep screen awake", "While DroidDesk is visible", keepAwake) { keepAwake = it; prefs.edit().putBoolean("keepAwake", it).apply() }
+                                        row(Icons.Rounded.Layers, "Runtime", when (runtimeMode) { "PROOT" -> "PRoot · no root"; "DROIDSPACES" -> "Droidspaces · root required"; else -> "Chroot · root required" }, enabled = !runtime.busy) {
+                                            if (!runtime.busy) runtimeSheet = true
+                                        }
+                                        if (runtimeMode == "PROOT" && Build.VERSION.SDK_INT >= 31) {
+                                            row(Icons.Rounded.Info, "PRoot process limits", "Android Developer options") {
+                                                processHelp = "help"
+                                            }
+                                        }
+                                        row(Icons.Rounded.Palette, "Appearance", if (glass) "Liquid Black" else "Material You") { details(Page.APPEARANCE) }
                                     }
-                                    if (runtimeMode == "PROOT" && Build.VERSION.SDK_INT >= 31) {
-                                        SettingsRow(Icons.Rounded.Info, "PRoot process limits", "Android Developer options") {
-                                            processHelp = "help"
+                                    group("WORKSPACE") {
+                                        if (runtimeMode == "DROIDSPACES") {
+                                            row(Icons.Rounded.Layers, "Droidspaces options", "Hardware, graphics and startup") {
+                                                containerOptions = true
+                                                if (containerSupport == null) checkContainer()
+                                            }
+                                        }
+                                        if (runtimeMode != "PROOT") {
+                                            toggle(Icons.Rounded.Speed, "High performance", "Boost desktop priority and refresh rate · uses more battery", performance) {
+                                                performance = it
+                                                prefs.edit().putBoolean(performanceKey, it).apply()
+                                            }
+                                        }
+                                        if (runtimeMode != "PROOT") {
+                                            row(Icons.Rounded.Usb, "Controllers & USB", "Bluetooth gamepads and USB accessories") { devicesSheet = true }
+                                        }
+                                        row(Icons.Rounded.Cast, "Mirror desktop", "Wireless TV · Miracast") { mirrorError = null; mirrorSheet = true }
+                                        row(Icons.Rounded.Person, "Debian 12 account", runtime.username ?: "Finish setup", enabled = runtime.installed && !runtime.busy) { accountSheet = true }
+                                        if (runtimeMode != "PROOT") toggle(Icons.Rounded.Lock, "Remember keyring password",
+                                            if (unlockKeyring) "Unlock at desktop start. Turn off to forget." else "Optional · encrypted with Android Keystore", unlockKeyring) {
+                                            if (it) keyringSheet = true else {
+                                                vault.forget(context)
+                                                unlockKeyring = false
+                                            }
                                         }
                                     }
-                                    SettingsRow(Icons.Rounded.Palette, "Appearance", if (glass) "Liquid Black" else "Material You") { page = Page.APPEARANCE }
-                                }
-                                Label("WORKSPACE")
-                                SettingsGroup {
-                                    if (runtimeMode == "DROIDSPACES") {
-                                        SettingsRow(Icons.Rounded.Layers, "Droidspaces options", "Hardware, graphics and startup") {
-                                            containerOptions = true
-                                            if (containerSupport == null) checkContainer()
+                                    group("INPUT & MEDIA") {
+                                        toggle(Icons.Rounded.VolumeUp, "Desktop sound", "Applies next session", sound, enabled = !runtime.busy) { if (!runtime.busy) { sound = it; prefs.edit().putBoolean("audio", it).apply() } }
+                                        if (sound) toggle(Icons.Rounded.VolumeDown, "Link media volume", "Sync GNOME and Android while visible. Uses root if needed in rooted sessions.", linkedVolume) {
+                                            linkedVolume = it
+                                            prefs.edit().putBoolean("linkedVolume", it).apply()
+                                        }
+                                        row(Icons.Rounded.Videocam, "Media & hardware", if (runtime.anlandSocket != null) "Anland camera and microphone" else "Debian 12 video, camera and microphone") {
+                                            if (runtime.anlandSocket != null) waylandOptions = true else hardwareSheet = true
+                                        }
+                                        toggle(Icons.Rounded.TouchApp, "Direct touch", "Three fingers · up for Activities, across for workspaces", directTouch) { directTouch = it; prefs.edit().putBoolean("directTouch", it).apply() }
+                                        toggle(Icons.Rounded.Keyboard, "Debian on-screen keyboard", "Applies next session", debianKeyboard, enabled = !runtime.busy) { if (!runtime.busy) { debianKeyboard = it; prefs.edit().putBoolean("debianKeyboard", it).apply() } }
+                                        toggle(Icons.Rounded.Keyboard, "Capture external keyboard", "Send keys to the desktop. Android keeps system shortcuts.", captureKeyboard) {
+                                            captureKeyboard = it
+                                            prefs.edit().putBoolean("captureKeyboard", it).apply()
+                                        }
+                                        if (runtimeMode != "PROOT") toggle(Icons.Rounded.KeyboardAlt, "Exclusive keyboard · root", "Route USB or Bluetooth shortcuts to GNOME. Leave Desktop to release.", exclusiveKeyboard) {
+                                            exclusiveKeyboard = it
+                                            prefs.edit().putBoolean("exclusiveKeyboard", it).apply()
+                                        }
+                                        toggle(Icons.Rounded.ContentPaste, "Share clipboard", "Text only · while desktop is open", clipboardSharing) { clipboardSharing = it; prefs.edit().putBoolean("clipboard", it).apply() }
+                                    }
+                                    group("SYSTEM") {
+                                        row(Icons.Rounded.ReceiptLong, "Installation & session logs", "Progress and troubleshooting") { details(Page.LOGS) }
+                                        row(Icons.Rounded.PlayCircle, "Media & game libraries", "Codecs and Steam dependencies") { mediaSheet = true }
+                                        if ("arm64-v8a" in Build.SUPPORTED_ABIS) toggle(Icons.Rounded.SportsEsports, "Install Steam ARM64",
+                                            if (steam) runtime.steamStatus.ifEmpty { "On next GNOME start" } else "Optional · experimental", steam) {
+                                            if (it) steamSheet = true else {
+                                                steam = false
+                                                prefs.edit().putBoolean("steamArm64", false).apply()
+                                            }
+                                        }
+                                        row(Icons.Rounded.Apps, "ARM32 compatibility", "Debian 12 · armhf packages", enabled = runtime.installed && !runtime.busy) { launch(DebianService.ARM32, "") }
+                                        row(Icons.Rounded.Memory, "GPU drivers & repositories", if (runtime.gpuInstalled) runtime.renderer else "Automatic on supported Adreno phones") { gpuSheet = true }
+                                        row(Icons.Rounded.Layers, "Virtual machine", "KVM · compatible devices") { details(Page.VM) }
+                                    }
+                                    group("DEVICE & PERMISSIONS") {
+                                        row(Icons.Rounded.Memory, "This phone", report?.model ?: Build.MODEL) { details(Page.DEVICE) }
+                                        row(Icons.Rounded.Notifications, "Notifications", "Installation progress and stop control") {
+                                            if (Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                                        }
+                                        row(Icons.Rounded.Security, "App permissions", "Managed by Android") {
+                                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                                        }
+                                        if (runtime.removable || runtime.removing) {
+                                            row(Icons.Rounded.DeleteOutline, "Delete installation", when {
+                                                runtime.removing -> "Deleting installation…"
+                                                runtime.busy -> "Stop Debian first"
+                                                runtimeMode == "PROOT" -> "PRoot · apps and files"
+                                                else -> "Chroot and Droidspaces · shared apps and files"
+                                            }, enabled = !runtime.busy) { deleteMode = runtimeMode }
                                         }
                                     }
-                                    if (runtimeMode != "PROOT") {
-                                        SettingsSwitch(Icons.Rounded.Speed, "High performance", "Boost desktop priority and refresh rate · uses more battery", performance) {
-                                            performance = it
-                                            prefs.edit().putBoolean(performanceKey, it).apply()
-                                        }
-                                    }
-                                    if (runtimeMode != "PROOT") {
-                                        SettingsRow(Icons.Rounded.Usb, "Controllers & USB", "Bluetooth gamepads and USB accessories") { devicesSheet = true }
-                                    }
-                                    SettingsRow(Icons.Rounded.Cast, "Mirror desktop", "Wireless TV · Miracast") { mirrorError = null; mirrorSheet = true }
-                                    SettingsRow(Icons.Rounded.Person, "Debian 12 account", runtime.username ?: "Finish setup", enabled = runtime.installed && !runtime.busy) { accountSheet = true }
-                                    if (runtimeMode != "PROOT") SettingsSwitch(Icons.Rounded.Lock, "Remember keyring password",
-                                        if (unlockKeyring) "Unlock at desktop start. Turn off to forget." else "Optional · encrypted with Android Keystore", unlockKeyring) {
-                                        if (it) keyringSheet = true else {
-                                            vault.forget(context)
-                                            unlockKeyring = false
-                                        }
-                                    }
-                                }
-                                Label("INPUT & MEDIA")
-                                SettingsGroup {
-                                    SettingsSwitch(Icons.Rounded.VolumeUp, "Desktop sound", "Applies next session", sound) { if (!runtime.busy) { sound = it; prefs.edit().putBoolean("audio", it).apply() } }
-                                    if (sound) SettingsSwitch(Icons.Rounded.VolumeDown, "Link media volume", "Sync GNOME and Android while visible. Uses root if needed in rooted sessions.", linkedVolume) {
-                                        linkedVolume = it
-                                        prefs.edit().putBoolean("linkedVolume", it).apply()
-                                    }
-                                    SettingsRow(Icons.Rounded.Videocam, "Media & hardware", if (runtime.anlandSocket != null) "Anland camera and microphone" else "Debian 12 video, camera and microphone") {
-                                        if (runtime.anlandSocket != null) waylandOptions = true else hardwareSheet = true
-                                    }
-                                    SettingsSwitch(Icons.Rounded.TouchApp, "Direct touch", "Three fingers · up for Activities, across for workspaces", directTouch) { directTouch = it; prefs.edit().putBoolean("directTouch", it).apply() }
-                                    SettingsSwitch(Icons.Rounded.Keyboard, "Debian on-screen keyboard", "Applies next session", debianKeyboard) { if (!runtime.busy) { debianKeyboard = it; prefs.edit().putBoolean("debianKeyboard", it).apply() } }
-                                    SettingsSwitch(Icons.Rounded.Keyboard, "Capture external keyboard", "Send keys to the desktop. Android keeps system shortcuts.", captureKeyboard) {
-                                        captureKeyboard = it
-                                        prefs.edit().putBoolean("captureKeyboard", it).apply()
-                                    }
-                                    if (runtimeMode != "PROOT") SettingsSwitch(Icons.Rounded.KeyboardAlt, "Exclusive keyboard · root", "Route USB or Bluetooth shortcuts to GNOME. Leave Desktop to release.", exclusiveKeyboard) {
-                                        exclusiveKeyboard = it
-                                        prefs.edit().putBoolean("exclusiveKeyboard", it).apply()
-                                    }
-                                    SettingsSwitch(Icons.Rounded.ContentPaste, "Share clipboard", "Text only · while desktop is open", clipboardSharing) { clipboardSharing = it; prefs.edit().putBoolean("clipboard", it).apply() }
-                                }
-                                Label("SYSTEM")
-                                SettingsGroup {
-                                    SettingsRow(Icons.Rounded.ReceiptLong, "Installation & session logs", "Progress and troubleshooting") { page = Page.LOGS }
-                                    SettingsRow(Icons.Rounded.PlayCircle, "Media & game libraries", "Codecs and Steam dependencies") { mediaSheet = true }
-                                    if ("arm64-v8a" in Build.SUPPORTED_ABIS) SettingsSwitch(Icons.Rounded.SportsEsports, "Install Steam ARM64",
-                                        if (steam) runtime.steamStatus.ifEmpty { "On next GNOME start" } else "Optional · experimental", steam) {
-                                        if (it) steamSheet = true else {
-                                            steam = false
-                                            prefs.edit().putBoolean("steamArm64", false).apply()
-                                        }
-                                    }
-                                    SettingsRow(Icons.Rounded.Apps, "ARM32 compatibility", "Optional · Debian armhf packages") { if (runtime.installed && !runtime.busy) launch(DebianService.ARM32, "") }
-                                    SettingsRow(Icons.Rounded.Memory, "GPU drivers & repositories", if (runtime.gpuInstalled) runtime.renderer else "Automatic on supported Adreno phones") { gpuSheet = true }
-                                    SettingsRow(Icons.Rounded.Layers, "Virtual machine", "KVM · compatible devices") { page = Page.VM }
-                                }
-                                Label("DEVICE & PERMISSIONS")
-                                SettingsGroup {
-                                    SettingsRow(Icons.Rounded.Memory, "This phone", report?.model ?: "Hardware report") { page = Page.DEVICE }
-                                    SettingsRow(Icons.Rounded.Notifications, "Notifications", "Installation progress and stop control") {
-                                        if (Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                                    }
-                                    SettingsRow(Icons.Rounded.Security, "App permissions", "Managed by Android") {
-                                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                                    }
-                                    if (runtime.removable || runtime.removing) {
-                                        SettingsRow(Icons.Rounded.DeleteOutline, "Delete installation", when {
-                                            runtime.removing -> "Deleting installation…"
-                                            runtime.busy -> "Stop Debian first"
-                                            runtimeMode == "PROOT" -> "PRoot · apps and files"
-                                            else -> "Chroot and Droidspaces · shared apps and files"
-                                        }, enabled = !runtime.busy) { deleteMode = runtimeMode }
+                                    group("ABOUT") {
+                                        row(Icons.Rounded.Code, "DroidDesk " + BuildConfig.VERSION_NAME, "Source code on GitHub") { openLink("https://github.com/harkirat970/DroidDesk") }
+                                        row(Icons.Rounded.Person, "Made by @harkirat970", "GitHub profile") { openLink("https://github.com/harkirat970") }
+                                        row(null, "Telegram chat", "Get help from the group", R.drawable.telegram) { openLink("https://t.me/Deadgroupchat2") }
                                     }
                                 }
                                 notificationInfo?.let { Caption(it) }
-                                Label("ABOUT")
-                                SettingsGroup {
-                                    SettingsRow(Icons.Rounded.Code, "DroidDesk " + BuildConfig.VERSION_NAME, "Source code on GitHub") { openLink("https://github.com/harkirat970/DroidDesk") }
-                                    SettingsRow(Icons.Rounded.Person, "Made by @harkirat970", "GitHub profile") { openLink("https://github.com/harkirat970") }
-                                    SettingsRow(null, "Telegram chat", "Get help from the group", R.drawable.telegram) { openLink("https://t.me/Deadgroupchat2") }
-                                }
                             }
                             Page.APPEARANCE -> {
                                 Title("Appearance", "")
@@ -509,6 +569,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                             }
                             Page.DEVICE -> {
                                 Title("This phone", "Host hardware and capabilities.")
+                                if (report == null && scanError == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 report?.let { device ->
                                     GlassCard {
                                         Detail("Phone", device.model); Detail("Android", device.android); Detail("Chipset", device.soc)
@@ -520,19 +581,38 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                         Caption(device.features.joinToString(" · "))
                                         Caption("Detected by Android. This does not imply direct access from Debian.")
                                     }
-                                    GlassCard { Text("${device.sensors.size} sensors", fontWeight = FontWeight.SemiBold); device.sensors.forEach { Caption(it) } }
+                                    var expanded by rememberSaveable { mutableStateOf(false) }
+                                    GlassCard {
+                                        TextButton(onClick = { expanded = !expanded }) {
+                                            Text(if (expanded) "Hide sensors" else "Show ${device.sensors.size} sensors")
+                                        }
+                                        if (expanded) device.sensors.forEach { Caption(it) }
+                                    }
                                     PrimaryButton("Share report", Icons.Rounded.Share) { share(context, "DroidDesk device report", device.text()) }
                                 }
                                 scanError?.let { Caption(it) }
                                 TextButton(onClick = scan) { Text("Refresh hardware") }
                             }
                             Page.LOGS -> {
-                                Title("Activity", runtime.stage)
-                                val output = runtime.log.ifBlank { remember { File(RuntimeStore.directory(context), "last.log").takeIf { it.exists() }?.readText() }.orEmpty() }
-                                GlassCard {
-                                    SelectionContainer { Text(output.ifBlank { "No session yet. Install Debian from Home to begin." }, fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 19.sp) }
+                                val live by session
+                                Title("Activity", if (live.busy || live.log.isNotBlank()) live.stage else "Last session")
+                                val saved by produceState("", runtimeMode, live.busy) {
+                                    value = ""
+                                    if (!live.busy && live.log.isBlank()) value = withContext(Dispatchers.IO) {
+                                        val dirs = listOfNotNull(RuntimeStore.directory(context),
+                                            if (allowWayland) Anland.directory(context) else null)
+                                        dirs.map { File(it, "last.log") }.filter { it.isFile }
+                                            .maxByOrNull { it.lastModified() }?.let {
+                                                runCatching { it.readText() }.getOrNull()
+                                            }.orEmpty()
+                                    }
                                 }
-                                PrimaryButton("Share log", Icons.Rounded.Share) { share(context, "DroidDesk log", output) }
+                                val raw = if (live.busy) live.log else live.log.ifBlank { saved }
+                                val output = remember(raw) { readableSessionLog(raw) }
+                                GlassCard {
+                                    SelectionContainer { Text(output.ifBlank { if (live.busy) "Waiting for output…" else "No session log available." }, fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 19.sp) }
+                                }
+                                if (output.isNotBlank()) PrimaryButton("Share log", Icons.Rounded.Share) { share(context, "DroidDesk log", output) }
                                 if (runtime.busy && !runtime.removing) OutlinedButton(onClick = { DebianService.launch(context, DebianService.STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Stop operation") }
                             }
                             Page.SHELL -> Unit
@@ -543,31 +623,36 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                 if (!immersive) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = 430.dp).padding(horizontal = 18.dp, vertical = if (compact) 4.dp else 10.dp)
                     .windowInsetsPadding(WindowInsets.navigationBars)) {
                     val nav: @Composable () -> Unit = {
-                        Row(Modifier.fillMaxWidth().padding(if (compact) 3.dp else 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth().selectableGroup().padding(if (compact) 3.dp else 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf(Page.HOME, Page.DESKTOP, Page.SHELL, Page.SETTINGS).forEach { item ->
-                                val selected = page == item || (item == Page.SETTINGS && page in listOf(Page.DEVICE, Page.APPEARANCE, Page.LOGS))
-                                val tint by animateColorAsState(if (selected) Color.White else Color(0xFF99999F), label = "navigation")
-                                val highlight by animateColorAsState(if (selected) Color.White.copy(alpha = .13f) else Color.Transparent, label = "selection")
+                                val selected = (if (isDetails) parentPage else page) == item
+                                val tint by animateColorAsState(if (selected) MaterialTheme.colorScheme.secondary else if (glass) Color(0xFFB1B1B9) else MaterialTheme.colorScheme.onSurfaceVariant, label = "navigation")
+                                val highlight by animateColorAsState(if (selected) MaterialTheme.colorScheme.secondary.copy(alpha = .14f) else Color.Transparent, label = "selection")
                                 val iconScale by animateFloatAsState(if (selected) 1.06f else 1f, label = "icon")
                                 Column(Modifier.weight(1f).clip(RoundedCornerShape(28.dp))
                                     .background(highlight)
-                                    .clickable { page = item }.heightIn(min = 48.dp).padding(vertical = if (compact) 0.dp else 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                    .selectable(selected = selected, role = Role.Tab) {
+                                        if (page == item) scope.launch { pageScroll.animateScrollTo(0) }
+                                        else page = item
+                                    }.heightIn(min = 48.dp).padding(vertical = if (compact) 0.dp else 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = if (compact) Arrangement.Center else Arrangement.spacedBy(3.dp)) {
-                                    Icon(item.icon, item.title, tint = tint, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
-                                    if (!compact) Text(item.title, fontSize = 10.sp, color = tint, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                                    Icon(item.icon, if (compact) item.title else null, tint = tint, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
+                                    if (!compact) Text(item.title, fontSize = 11.sp, maxLines = 1, color = tint, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                                 }
                             }
                         }
                     }
-                    if (glass) GlassDock(backdrop, sourceOrigin, reduced || page == Page.DESKTOP, nav)
-                    else Surface(shape = RoundedCornerShape(36.dp), color = Color(0xFF202024), content = nav)
+                    if (glass) GlassDock(backdrop, sourceOrigin, !useBackdrop, nav)
+                    else Surface(shape = RoundedCornerShape(36.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, content = nav)
                 }
             }
         }
         if (setup && !runtime.busy) FirstRun(
             SetupChoices(if (prefs.contains("runtime")) runtimeMode else if (Anland.version(context) != null) "DROIDSPACES" else "PROOT", appearance, resolution,
                 keepAwake, directTouch, prefs.getString("setupUser", "desktop")!!,
-                (prefs.getStringSet("setupExtras", emptySet()).orEmpty() - "steam") + if (steam) setOf("steam") else emptySet()),
+                (prefs.getStringSet("setupExtras", emptySet()).orEmpty() - "steam") + if (steam) setOf("steam") else emptySet(),
+                // The first launch recommends Wayland. Reopening this wizard from the Debian 12 card selects X11.
+                wayland = !prefs.getBoolean("setupSeen", false)),
             dismiss = { setup = false; prefs.edit().putBoolean("setupSeen", true).apply() }
         ) { choice ->
             setup = false
@@ -803,7 +888,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Choose your TV in Android’s Cast settings, then return to DroidDesk. The desktop opens in fullscreen.")
                 Caption("Your phone and TV must support Miracast. Use Android’s Cast controls to disconnect.")
-                if (!runtime.desktop) Caption("Start GNOME to mirror your Debian desktop.")
+                if (!runtime.desktop) Caption("Start a desktop to mirror your Debian session.")
                 mirrorError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             } },
             confirmButton = { TextButton(onClick = {
@@ -819,61 +904,6 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             }) { Text("Choose TV") } },
             dismissButton = { TextButton(onClick = { mirrorSheet = false }) { Text("Close") } }
         )
-    }
-}
-
-@Composable private fun Hero(state: RuntimeState, compact: Boolean, open: () -> Unit) {
-    val vm = state.desktop && !state.nativeDisplay && state.anlandSocket == null
-    val label = when {
-        state.desktop -> "Running"
-        state.busy -> "Working"
-        !state.installed -> "New"
-        state.username == null -> "Setup"
-        else -> "Ready"
-    }
-    val action = when {
-        state.anlandSocket != null -> "Open Anland"
-        state.desktop -> "Open desktop"
-        !state.installed -> "Set up Debian"
-        state.username == null -> "Set up account"
-        else -> "Start GNOME"
-    }
-    val shape = RoundedCornerShape(30.dp)
-    val ink = Color(0xFFF7F6FF)
-    Box(Modifier.fillMaxWidth().clip(shape)
-        .background(Brush.linearGradient(listOf(Color(0xFF24233A), Color(0xFF171624), Color(0xFF11111A))))
-        .border(1.dp, Brush.linearGradient(listOf(Color(0x55FFFFFF), Color(0x09FFFFFF), Color(0x33FFFFFF))), shape)) {
-        Canvas(Modifier.matchParentSize()) {
-            val origin = Offset(size.width * .83f, size.height * .25f)
-            val radius = minOf(size.width * .32f, size.height * .54f)
-            drawCircle(Brush.radialGradient(listOf(Color(0x994C46AA), Color.Transparent), origin, radius * 1.8f), radius * 1.8f, origin)
-            // Nested translucent arcs give the card depth without a bitmap or an idle animation.
-            for (n in 0..9) {
-                val r = radius * (1f + n * .085f)
-                val center = origin + Offset(n * radius * .032f, -n * radius * .014f)
-                drawArc(Brush.linearGradient(listOf(Color(0x008CDFFF), Color(0x6054ABFF), Color(0x73CEAAFF), Color.Transparent),
-                    center - Offset(r, r), center + Offset(r, r)), 32f + n * 5f, 240f, false,
-                    center - Offset(r, r), androidx.compose.ui.geometry.Size(2*r, 2*r),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(radius * .079f))
-            }
-        }
-        Column(Modifier.fillMaxWidth().padding(if (compact) 14.dp else 22.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 24.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (vm) "Virtual machine" else "Debian", color = ink, fontSize = if (compact) 25.sp else 34.sp,
-                        letterSpacing = (-1).sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (vm) "KVM" else if (state.anlandSocket != null) "Trixie 13 · Wayland" else "Bookworm 12 · GNOME", color = Color(0xFFD0CFE2), fontSize = 13.sp)
-                }
-                Row(Modifier.clip(CircleShape).background(Color(0xAA10101B)).padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(7.dp).background(if (state.desktop) Color(0xFF69EBA5) else Ice, CircleShape))
-                    Text(label, color = ink, fontWeight = FontWeight.Medium, fontSize = 12.sp)
-                }
-            }
-            if (!state.busy || state.desktop) PrimaryButton(action,
-                when { state.desktop -> Icons.Rounded.OpenInFull; state.installed -> Icons.Rounded.PlayArrow; else -> Icons.Rounded.Download }, open)
-        }
     }
 }
 
@@ -955,22 +985,22 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     }
 }
 
-@Composable private fun SettingsRow(icon: ImageVector?, title: String, subtitle: String, logo: Int? = null, enabled: Boolean = true, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable internal fun SettingsRow(icon: ImageVector?, title: String, subtitle: String, logo: Int? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().then(if (enabled) Modifier else Modifier.graphicsLayer { alpha = .5f }).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (logo != null) Image(androidx.compose.ui.res.painterResource(logo), null, Modifier.size(34.dp))
         else if (icon != null) SettingIcon(icon)
         Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(title, fontSize = 15.sp); Caption(subtitle) }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
-@Composable private fun SettingsSwitch(icon: ImageVector, title: String, subtitle: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(value, role = Role.Switch, onValueChange = onChange)
+@Composable internal fun SettingsSwitch(icon: ImageVector, title: String, subtitle: String, value: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(value, enabled = enabled, role = Role.Switch, onValueChange = onChange)
         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         SettingIcon(icon)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) { Text(title, fontSize = 15.sp); Caption(subtitle) }
         Spacer(Modifier.width(8.dp))
-        Switch(value, onCheckedChange = null)
+        Switch(value, onCheckedChange = null, enabled = enabled)
     }
 }
 private fun share(context: Context, title: String, content: String) {

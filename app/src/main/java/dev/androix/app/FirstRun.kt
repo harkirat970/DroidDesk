@@ -35,7 +35,7 @@ fun FirstRun(initial: SetupChoices, dismiss: () -> Unit, finish: (SetupChoices) 
     var username by rememberSaveable { mutableStateOf(initial.username) }
     var extras by rememberSaveable { mutableStateOf(initial.extras.toList()) }
     val root = LocalContext.current.noBackupFilesDir
-    var prefer13 by rememberSaveable { mutableStateOf(true) }
+    var prefer13 by rememberSaveable { mutableStateOf(initial.wayland) }
     val wayland = mode != "PROOT" && prefer13 && "arm64-v8a" in android.os.Build.SUPPORTED_ABIS
     val existing = remember(mode, wayland) {
         root.resolve(when { wayland -> "debian13/installed"; mode == "PROOT" -> "debian-proot/installed"; else -> "debian/installed" }).isFile

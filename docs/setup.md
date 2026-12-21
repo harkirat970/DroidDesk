@@ -11,7 +11,7 @@ Use a rooted ARM64 phone with an Adreno GPU, KGSL and a DRM render node. Install
 
 Choose **Desktop → Set up Debian 13**. This downloads a [third-party GNOME Wayland image](https://github.com/Goldzxcbug/Droidspaces-rootfs-Desktop-builder/releases/tag/droidspaces-rootfs-all-wayland) of about 1 GB. Only proceed if you trust its publisher. The installer checks the pinned SHA-256, masks SSH and replaces the image's default credentials before boot. Choose your own lowercase username and sudo password. Allow 8 GiB free plus space for games and extra apps.
 
-Use **Start Debian 13 → Open Anland** each time. The regular Anland launcher uses a different socket from Droidspaces. If you return to Android, tap **Open Anland** to reconnect. Use **Stop Debian 13** in DroidDesk before switching runtimes or managing the account. Debian 12 stays separate, including its Shell tab, apps, accounts and keyring.
+On the Debian 13 card, choose **Start desktop → Open Anland**. Open Anland as soon as the button appears so GNOME starts with the correct screen size. The regular Anland launcher uses a different socket from Droidspaces. If you return to Android, tap **Open Anland** to reconnect. Use the red stop button in DroidDesk before switching runtimes or managing the account. Debian 12 stays separate, including its Shell tab, apps, accounts and keyring.
 
 Press Home to switch apps without closing Debian. Swiping DroidDesk away in Recents ends the session, so save your work first. If Android kills DroidDesk, Debian 13 in Droidspaces also shuts down after about 12 seconds of missed updates while the phone is awake.
 

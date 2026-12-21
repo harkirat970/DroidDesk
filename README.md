@@ -14,11 +14,11 @@ On a rooted Snapdragon phone with a compatible kernel, try **Debian 13 with Anla
 
 1. Install [Anland 5.24](https://github.com/SuperTurtleDev/anland/releases/tag/5.24) and allow root. Select Droidspaces with GPU passthrough. For experimental chroot support, follow the [daemon setup](docs/setup.md#debian-13-and-anland).
 2. Choose **Debian 13** during setup or open **Desktop → Set up Debian 13**. Review the third-party image and choose your username and sudo password.
-3. Tap **Start Debian 13** and **Open Anland** in DroidDesk. This connects Anland to the correct desktop. Return to DroidDesk to stop it.
+3. On the Debian 13 card, tap **Start desktop**, then **Open Anland**. Return to DroidDesk to stop the session.
 
 Debian 12 and 13 keep separate accounts, apps and files. [Setup, camera, audio and display options](docs/setup.md#debian-13-and-anland)
 
-On Snapdragon 8 and 8+ Gen 1 phones with Droidspaces GPU passthrough, DroidDesk tests H.264 and VP9 decoding at startup. Chrome uses the hardware decoder if the frames match. Other phones keep the software playback path.
+On Snapdragon 8 and 8+ Gen 1 phones with Droidspaces GPU passthrough, DroidDesk checks H.264 and VP9 playback at startup. The check covers hidden reference frames that could freeze 4K YouTube videos. Chrome uses hardware decoding if the frames match. Restart Debian 13 after updating to apply the fix. High frame rates still depend on the phone, temperature and video codec.
 
 ### Debian 12 · X11
 
