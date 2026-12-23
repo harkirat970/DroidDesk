@@ -61,7 +61,7 @@ internal fun WaylandOptions(state: RuntimeState, container: Boolean, link: (Stri
                         }, label = { Text(if (rate == 0) "Auto" else "$rate Hz") })
                     }
                 }
-                Text("From the next start, root temporarily requests this minimum for the whole display while Anland is in front. Android may cap it. Auto leaves your settings alone.", style = MaterialTheme.typography.bodySmall)
+                Text("From the next start, root requests this minimum while Anland is in front. It affects the whole display. If the phone gets too hot, DroidDesk releases the request for that session. Auto leaves Android in control.", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 TextButton(onClick = { showGuide = !showGuide }) {
                     Text(if (showGuide) "Hide setup steps" else "Setup and troubleshooting")

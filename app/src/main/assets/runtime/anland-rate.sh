@@ -24,7 +24,7 @@ trap restore EXIT
 trap 'exit 0' HUP INT TERM
 last=
 misses=0
-while [ ! -f "$CONTROL/stop" ]; do
+while [ ! -f "$CONTROL/stop" ] && [ ! -f "$CONTROL/release-refresh" ]; do
     now=$(cat "$CONTROL/heartbeat") || break
     if [ "$last" = "$now" ]; then misses=$((misses + 1)); else misses=0; fi
     [ "$misses" -lt 6 ] || break

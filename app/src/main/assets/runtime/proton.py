@@ -320,6 +320,27 @@ def game_args(args, appid):
     return args
 
 
+def game_environment(env, appid):
+    # The Taro Anland image ships a newer Turnip ICD than the Debian 12
+    # workspace. Avoid WineD3D GPU page faults in Arkham Asylum's D3D9 thread.
+    # Keep the compatibility path for other games, chipsets and driver stacks.
+    if 'PROTON_USE_WINED3D' in env or 'PROTON_USE_WINED3D11' in env:
+        return
+    if (appid == '35140' and Path('/usr/local/lib/droiddesk-vaapi/taro').is_file()
+            and Path('/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json').is_file()
+            and Path('/dev/kgsl-3d0').is_char_device()
+            and not env.get('VK_ICD_FILENAMES') and not env.get('VK_DRIVER_FILES')):
+        env['PROTON_USE_WINED3D'] = '0'
+        env['VK_DRIVER_FILES'] = '/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json'
+        # Work around flickering with Turnip on this image. Keep the
+        # uncompressed surfaces and shorter presentation queue game-local.
+        env.setdefault('TU_DEBUG', 'noubwc')
+        if 'DXVK_FRAME_RATE' not in env and 'DXVK_CONFIG_FILE' not in env:
+            env.setdefault('DXVK_CONFIG', 'd3d9.maxFrameRate = 30; d3d9.maxFrameLatency = 1')
+        return
+    env['PROTON_USE_WINED3D'] = '1'
+
+
 def main(args):
     if os.getuid() == 0 or os.getenv('ANDROIX_PROOT') == '1':
         raise ValueError('Use a non-root Debian desktop account in a chroot.')
@@ -348,10 +369,8 @@ def main(args):
         env.pop(key, None)
     env.update(WINELOADERNOEXEC='1', WINELOADER=str(overlay / 'files/bin-arm64/wine'),
                WINESERVER=str(overlay / 'files/bin-arm64/wineserver'))
-    # DXVK 2.7 rejects Turnip devices lacking shaderInt64. WineD3D uses
-    # desktop GL (Zink on accelerated phones). Respect per-game overrides.
-    env.setdefault('PROTON_USE_WINED3D', '1')
     appid = env.get('SteamAppId') or env.get('STEAM_COMPAT_APP_ID')
+    game_environment(env, appid)
     command = [str(overlay / 'proton'), *game_args(args, appid)]
     os.execve(command[0], command, env)
 

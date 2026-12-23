@@ -16,7 +16,12 @@ install_extras() {
     done < /run/androix/extras
     local missing=() pkg
     for pkg in "${packages[@]}"; do
-        if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null)" != installed ]; then missing+=("$pkg"); fi
+        # A foreign architecture (for example Steam's i386 libatomic1)
+        # otherwise produces "installedinstalled" and repeats apt every boot.
+        if ! dpkg-query -W -f='${Architecture} ${db:Status-Status}\n' "$pkg" 2>/dev/null |
+            grep -Ex '(arm64|all) installed' >/dev/null; then
+            missing+=("$pkg")
+        fi
     done
     [ ${#missing[@]} -gt 0 ] || return 0
     local apt=(apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=30)

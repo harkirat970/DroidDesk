@@ -39,6 +39,7 @@ class DebianService : Service() {
     private var removing = false
     private var wayland = false
     private var stopWithDesktopTask = false
+    private var monitorRefresh = false
 
     override fun onBind(intent: Intent?) = null
     override fun onCreate() {
@@ -145,14 +146,18 @@ class DebianService : Service() {
                         File(control, "waiting-for-anland").writeText("1")
                         RuntimeStore.change { it.copy(stage = "Starting Anland") }
                         val request = getSharedPreferences("androix", MODE_PRIVATE).getInt("waylandHz", 0)
-                        if (request > 0) RuntimeStore.log("Anland requested $request Hz. Check the current rate in GNOME Displays.")
-                        val helper = if (request in 60..240) {
+                        File(control, "release-refresh").delete()
+                        monitorRefresh = request in 60..240
+                        checkRefreshBudget()
+                        val helper = if (monitorRefresh) {
+                            RuntimeStore.log("Anland requested $request Hz. Check the current rate in GNOME Displays.")
                             val args = listOf("/system/bin/sh", File(control, "anland-rate.sh").path, control.path, request.toString())
                             ProcessBuilder("su", "-c", "exec " + args.joinToString(" ", transform = ::shellQuote)).start()
                         } else null
                         try {
                             runGuest("desktop")
                         } finally {
+                            monitorRefresh = false
                             File(control, "stop").writeText("stop")
                             helper?.waitFor(4, TimeUnit.SECONDS)
                         }
@@ -326,7 +331,21 @@ class DebianService : Service() {
         heartbeat()
     }
 
+    // Release our minimum once per session. Reclaiming it every time the
+    // phone cools could trigger repeated Anland monitor rebuilds.
+    private fun checkRefreshBudget() {
+        if (!monitorRefresh || Build.VERSION.SDK_INT < 29) return
+        val status = runCatching { getSystemService(PowerManager::class.java).currentThermalStatus }
+            .getOrNull() ?: return
+        if (status >= PowerManager.THERMAL_STATUS_SEVERE) {
+            File(control, "release-refresh").createNewFile()
+            monitorRefresh = false
+            RuntimeStore.log("Phone is hot. Anland will follow Android’s refresh rate until the next session.")
+        }
+    }
+
     private fun heartbeat() {
+        checkRefreshBudget()
         if (!proot) WorkspaceDevices.sync(this, control, container)
         val awake = File(control, "awake")
         if (RuntimeStore.visible && getSharedPreferences("androix", MODE_PRIVATE).getBoolean("keepAwake", false)) {

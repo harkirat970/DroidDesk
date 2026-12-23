@@ -4,6 +4,26 @@ set -eu
 grep -q '^13' /etc/debian_version
 test -x /usr/local/bin/start-desktop-session
 base=/run/androix
+# Wine requests 240 frames, which PipeWire can round down to 128. A 512
+# frame minimum gives FEX games time to refill under CPU/GPU load. Leave
+# native desktop apps and the user's own PipeWire configuration alone.
+install -d -m 755 /etc/pipewire/pipewire-pulse.conf.d
+cat > /etc/pipewire/pipewire-pulse.conf.d/70-droiddesk-wine.conf <<'PULSE'
+pulse.rules = [
+    {
+        matches = [
+            { application.process.binary = "wine-preloader" }
+            { application.process.binary = "wine64-preloader" }
+        ]
+        actions = {
+            update-props = {
+                pulse.min.req = 512/48000
+                pulse.min.quantum = 512/48000
+            }
+        }
+    }
+]
+PULSE
 # Droidspaces may outlive both the Android service and its su process.
 # Install this before systemd boots, including on existing Trixie desktops.
 if [[ -v DROIDDESK_PLATFORM ]]; then

@@ -10,6 +10,38 @@ spec.loader.exec_module(proton)
 
 
 class ProtonTest(unittest.TestCase):
+    def test_arkham_uses_turnip_only_on_supported_image(self):
+        with patch.object(Path, 'is_file', return_value=True), patch.object(Path, 'is_char_device', return_value=True):
+            env = {}
+            proton.game_environment(env, '35140')
+            self.assertEqual(env['PROTON_USE_WINED3D'], '0')
+            self.assertIn('freedreno', env['VK_DRIVER_FILES'])
+            self.assertEqual(env['DXVK_CONFIG'], 'd3d9.maxFrameRate = 30; d3d9.maxFrameLatency = 1')
+            self.assertEqual(env['TU_DEBUG'], 'noubwc')
+            env = {'TU_DEBUG': 'sysmem', 'DXVK_CONFIG': 'd3d9.presentInterval = 1'}
+            proton.game_environment(env, '35140')
+            self.assertEqual(env['TU_DEBUG'], 'sysmem')
+            self.assertEqual(env['DXVK_CONFIG'], 'd3d9.presentInterval = 1')
+            for key in ('VK_DRIVER_FILES', 'VK_ICD_FILENAMES'):
+                env = {key: 'custom.json'}
+                proton.game_environment(env, '35140')
+                self.assertEqual(env, {key: 'custom.json', 'PROTON_USE_WINED3D': '1'})
+            for other in ('356520', '967050', None):
+                env = {}
+                proton.game_environment(env, other)
+                self.assertEqual(env, {'PROTON_USE_WINED3D': '1'})
+            for key in ('PROTON_USE_WINED3D', 'PROTON_USE_WINED3D11'):
+                env = {key: '1'}
+                proton.game_environment(env, '35140')
+                self.assertEqual(env, {key: '1'})
+            env = {'DXVK_FRAME_RATE': '45'}
+            proton.game_environment(env, '35140')
+            self.assertNotIn('DXVK_CONFIG', env)
+        with patch.object(Path, 'is_file', return_value=False):
+            env = {}
+            proton.game_environment(env, '35140')
+            self.assertEqual(env, {'PROTON_USE_WINED3D': '1'})
+
     def test_arm64_repair_ignores_x86_and_only_requests_missing_tools(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(proton.os.environ, {}, clear=True):
             base = Path(directory)
