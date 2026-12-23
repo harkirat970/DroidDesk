@@ -3,7 +3,9 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:colorAccent">#C8FF70</item>
+        <item name="android:colorAccent">#A6C8FF</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31" xmlns:tools="http://schemas.android.com/tools">#000000</item>
+        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31" xmlns:tools="http://schemas.android.com/tools">@drawable/debian_swirl</item>
         <item name="android:windowBackground">#000000</item>
     </style>
 </resources>

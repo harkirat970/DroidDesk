@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import time
 
-targets = {'gnome-shell', 'Xwayland', 'firefox-esr', 'RDD Process', 'Web Content',
+targets = {'gnome-shell', 'Xwayland', 'pipewire', 'pipewire-pulse', 'firefox-esr', 'RDD Process', 'Web Content',
            'Isolated Web Co', 'code', 'steamwebhelper', 'vlc', 'mpv', 'chrome',
            'chromium', 'prismlauncher', 'pulseaudio', 'telegram-deskto', 'wineserver'}
 presentation = {'Compositor', 'VizCompositorTh', 'AudioThread', 'AudioOutputDevi',
@@ -14,6 +14,12 @@ game_threads = ('wined3d_cs', 'dxvk-submit', 'dxvk-cs', 'RenderThread', 'RHIThre
 
 
 def priority(process, thread):
+    if process in {'pipewire', 'pipewire-pulse'}:
+        return -4 if thread == process or thread.startswith('data-loop') else None
+    if process in {'gnome-shell', 'Xwayland'}:
+        # Avoid boosting background GLib jobs and shader compiler pools
+        # alongside the actual compositor. Thread names are truncated at 15.
+        return -4 if thread == process or thread.startswith(('KMS thread', 'Clutter', 'gdrv', 'mesa_glthread')) else None
     if process in {'chrome', 'chromium', 'pulseaudio', 'steamwebhelper'}:
         return -4 if thread in presentation else None
     if process == 'wineserver':
@@ -112,7 +118,8 @@ def main():
     active = False
     try:
         while config.is_file() and not Path('/run/androix/stop').exists():
-            enabled = 'performance' in config.read_text().splitlines()
+            enabled = ('performance' in config.read_text().splitlines() and
+                       not Path('/run/androix/release-refresh').exists())
             if enabled or adjusted:
                 adjusted = update(enabled, adjusted)
             if enabled != bool(active) or (active == 'waiting' and adjusted):

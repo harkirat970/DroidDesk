@@ -27,6 +27,8 @@ public final class LorieView extends FrameLayout {
     private boolean directTouch;
     private boolean nextDirectTouch;
     private int sentWidth, sentHeight, sentRate, refreshRate, zoom = 100;
+    private int queuedWidth, queuedHeight, queuedRate;
+    private boolean pictureVisible;
     private float panX, panY, panLeft, panTop;
     private boolean panning, outside;
     private boolean navigating;
@@ -38,6 +40,7 @@ public final class LorieView extends FrameLayout {
     private final Runnable beginDrag = this::flushDown;
     private final android.util.SparseBooleanArray touches = new android.util.SparseBooleanArray();
     private final Runnable resizeDesktop = () -> {
+        queuedWidth = 0;
         if (pointer != 0 && server != null && (sentWidth != desktopWidth || sentHeight != desktopHeight || sentRate != refreshRate)) {
             sendWindowChange(pointer, desktopWidth, desktopHeight, refreshRate == 0 ? 60 : refreshRate, "Androix");
             sentWidth = desktopWidth; sentHeight = desktopHeight; sentRate = refreshRate;
@@ -49,7 +52,7 @@ public final class LorieView extends FrameLayout {
     private final int[] cursorState = new int[6];
     private final Runnable placeCursor = new Runnable() {
         public void run() {
-            if (pointer == 0) return;
+            if (pointer == 0 || !pictureVisible) return;
             if (getCursorState(pointer, cursorState) && shownWidth > 0 && sourceWidth > 0) {
                 float sx = shownWidth / sourceWidth, sy = shownHeight / sourceHeight;
                 cursor.setX(shownX + (cursorState[0] - cursorState[2] - sourceLeft) * sx);
@@ -82,17 +85,28 @@ public final class LorieView extends FrameLayout {
         pointer = nativeInit();
         setFiltering(pointer, android.opengl.GLES20.GL_LINEAR);
         setClipboardSyncEnabled(pointer, false, false);
-        postOnAnimation(placeCursor);
     }
 
     private SurfaceHolder.Callback callback(boolean isCursor) {
         return new SurfaceHolder.Callback() {
-            public void surfaceCreated(SurfaceHolder holder) { }
+            public void surfaceCreated(SurfaceHolder holder) {
+                if (!isCursor && pointer != 0 && !pictureVisible) {
+                    pictureVisible = true;
+                    postOnAnimation(placeCursor);
+                }
+            }
             public void surfaceChanged(SurfaceHolder holder, int f, int w, int h) {
                 sendSurface(holder.getSurface(), isCursor);
                 if (!isCursor) { hintFrameRate(); updateViewport(); }
             }
-            public void surfaceDestroyed(SurfaceHolder holder) { sendSurface(null, isCursor); }
+            public void surfaceDestroyed(SurfaceHolder holder) {
+                if (!isCursor) {
+                    pictureVisible = false;
+                    removeCallbacks(placeCursor);
+                    resetGesture();
+                }
+                sendSurface(null, isCursor);
+            }
         };
     }
 
@@ -124,7 +138,8 @@ public final class LorieView extends FrameLayout {
     }
 
     public void setResolution(int width, int height, boolean followView) {
-        if (!nativeResolution && !followView && width == desktopWidth && height == desktopHeight) return;
+        // Real display layout changes arrive via onSizeChanged/surfaceChanged.
+        if (nativeResolution == followView && (followView || (width == desktopWidth && height == desktopHeight))) return;
         nativeResolution = followView;
         if (!followView) { desktopWidth = width; desktopHeight = height; }
         updateViewport();
@@ -160,8 +175,17 @@ public final class LorieView extends FrameLayout {
             desktopHeight = Math.max(240, Math.min(4096, Math.min(metrics.widthPixels, metrics.heightPixels)));
             if ((long) desktopWidth * desktopHeight > 8388608) desktopHeight = 8388608 / desktopWidth;
         }
-        removeCallbacks(resizeDesktop);
-        postDelayed(resizeDesktop, 250);
+        // Pointer, keyboard and dock layout updates can be much more frequent
+        // than guest resizes. Don't let them postpone an identical request.
+        if (server != null && pointer != 0 &&
+                (desktopWidth != sentWidth || desktopHeight != sentHeight || refreshRate != sentRate) &&
+                (desktopWidth != queuedWidth || desktopHeight != queuedHeight || refreshRate != queuedRate)) {
+            removeCallbacks(resizeDesktop);
+            queuedWidth = desktopWidth;
+            queuedHeight = desktopHeight;
+            queuedRate = refreshRate;
+            postDelayed(resizeDesktop, 250);
+        }
         if (pointer != 0 && getWidth() > 0 && getHeight() > 0) {
             int[] rect = DesktopResolution.Companion.viewport(getWidth(), getHeight(), desktopWidth, desktopHeight);
             setViewport(pointer, rect[0], rect[1], rect[2], rect[3], desktopWidth, desktopHeight, 0);
@@ -172,6 +196,7 @@ public final class LorieView extends FrameLayout {
         super.onSizeChanged(w, h, oldw, oldh); updateViewport();
     }
     public void dispose() {
+        pictureVisible = false;
         setKeyboardCapture(false);
         resetGesture();
         clipboard.removePrimaryClipChangedListener(clipboardListener);

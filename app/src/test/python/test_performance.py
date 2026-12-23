@@ -9,6 +9,14 @@ spec.loader.exec_module(perf)
 
 
 class PerformanceTest(unittest.TestCase):
+    def test_anland_focuses_on_composition_and_audio(self):
+        for process in ('gnome-shell', 'Xwayland', 'pipewire', 'pipewire-pulse'):
+            self.assertIn(process, perf.targets)
+            self.assertEqual(perf.priority(process, process), -4)
+            self.assertIsNone(perf.priority(process, 'pool-worker'))
+        self.assertEqual(perf.priority('pipewire', 'data-loop.0'), -4)
+        self.assertIsNone(perf.priority('gnome-shell', 'shader-compiler'))
+
     def test_only_valves_default_mask_is_expanded(self):
         allowed = {0, 1, 2, 3, 4, 6, 7}
         self.assertEqual(perf.steam_cpus(allowed, {2, 3, 4, 6}), allowed)

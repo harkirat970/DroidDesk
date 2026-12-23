@@ -3,9 +3,20 @@ package dev.androix.app.runtime
 import android.content.Context
 import dev.androix.app.ShellRunner
 import org.json.JSONObject
+import java.io.File
 
 data class ContainerSupport(val available: Boolean, val detail: String, val memoryLimit: Boolean = false,
-    val cpuLimit: Boolean = false)
+    val cpuLimit: Boolean = false) {
+    // Rewrite both values on every boot. An old quota may still be on disk
+    // after a kernel change, or after the user turned a limit off.
+    internal fun writeLimits(control: File, memoryGiB: Int, cpuCount: Int) {
+        check(available) { detail }
+        val memory = if (memoryLimit && memoryGiB in setOf(2, 4, 6, 8)) memoryGiB else 0
+        val cpu = if (cpuLimit && cpuCount in setOf(1, 2, 4, 6)) cpuCount else 0
+        File(control, "container-memory").writeText(memory.toString())
+        File(control, "container-cpu").writeText(cpu.toString())
+    }
+}
 
 /** Optional integration with the user's installed Droidspaces engine. */
 object DroidspacesRuntime {

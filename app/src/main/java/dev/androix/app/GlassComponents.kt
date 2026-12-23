@@ -22,6 +22,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.dp
 
+internal fun deskBorder(glass: Boolean): BorderStroke? = if (!glass) null else BorderStroke(
+    .8.dp, Brush.linearGradient(listOf(Color.White.copy(.19f), Color.White.copy(.04f), Color.White.copy(.09f))))
+
+internal fun Modifier.deskSheen(glass: Boolean): Modifier = if (!glass) this else
+    background(Brush.linearGradient(listOf(Color.White.copy(.036f), Color.Transparent)))
+
 /** Samples the scrolling UI behind the dock. Labels are drawn above the optical layer. */
 @Composable
 fun GlassDock(source: GraphicsLayer, sourceOrigin: Offset, reduced: Boolean, content: @Composable () -> Unit) {

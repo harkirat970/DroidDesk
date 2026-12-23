@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         if (intent?.action == EXIT_FULLSCREEN) desktopExitRequest++
-        setContent { DroidDeskApp(desktopExitRequest) }
+        setContent { DroidDeskApp(desktopExitRequest, savedInstanceState == null && intent?.action == Intent.ACTION_MAIN) }
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
     companion object { const val EXIT_FULLSCREEN = "dev.androix.EXIT_FULLSCREEN" }
 }
 
-private enum class Page(val title: String, val icon: ImageVector) {
+internal enum class Page(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Outlined.Home), DESKTOP("Desktop", Icons.Outlined.DesktopWindows),
     SETTINGS("Settings", Icons.Outlined.Settings), SHELL("Shell", Icons.Outlined.Terminal),
     DEVICE("This phone", Icons.Rounded.Memory), APPEARANCE("Appearance", Icons.Rounded.Palette), VM("KVM", Icons.Rounded.Layers), LOGS("Activity", Icons.Rounded.ReceiptLong)
@@ -103,11 +103,19 @@ private enum class Page(val title: String, val icon: ImageVector) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DroidDeskApp(desktopExitRequest: Int) {
+private fun DroidDeskApp(desktopExitRequest: Int, freshLaunch: Boolean) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("androix", Context.MODE_PRIVATE) }
     var appearance by remember { mutableStateOf(runCatching { Appearance.valueOf(prefs.getString("appearance", "GLASS")!!) }.getOrDefault(Appearance.GLASS)) }
     var reduced by remember { mutableStateOf(prefs.getBoolean("reduceGlass", false)) }
+    var motion by remember { mutableStateOf(prefs.getBoolean("motion", true)) }
+    var intro by remember { mutableStateOf(prefs.getBoolean("intro", true)) }
+    val animations = motion && android.animation.ValueAnimator.areAnimatorsEnabled()
+    var reveal by rememberSaveable {
+        mutableStateOf(freshLaunch && animations && intro && !RuntimeStore.state.value.busy)
+    }
+    var preferred by remember { mutableStateOf(prefs.getString("homeWorkspace", null)) }
+    var waylandRate by remember { mutableIntStateOf(prefs.getInt("waylandHz", 0)) }
     var keepAwake by remember { mutableStateOf(prefs.getBoolean("keepAwake", false)) }
     val activityWindow = (context as ComponentActivity).window
     DisposableEffect(activityWindow, keepAwake) {
@@ -157,7 +165,8 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var report by remember { mutableStateOf<DeviceReport?>(null) }
     var scanError by remember { mutableStateOf<String?>(null) }
     var setup by rememberSaveable {
-        mutableStateOf(!prefs.getBoolean("setupSeen", false) && !RuntimeStore.directory(context).resolve("installed").isFile &&
+        mutableStateOf(!prefs.getBoolean("setupSeen", false) && !Anland.directory(context).resolve("installed").isFile &&
+            !RuntimeStore.directory(context).resolve("installed").isFile &&
             !RuntimeStore.directory(context).resolve("extracted").exists() && !RuntimeStore.state.value.busy)
     }
     var installSheet by rememberSaveable { mutableStateOf(false) }
@@ -165,7 +174,10 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     var resolutionSheet by rememberSaveable { mutableStateOf(false) }
     var displaySheet by rememberSaveable { mutableStateOf(false) }
     val compact = LocalConfiguration.current.screenHeightDp < 500
-    val dockPadding = (if (compact) 64.dp else 100.dp) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    val hideDock = typing && (page == Page.SHELL || page == Page.SETTINGS || page == Page.LOGS)
+    val dockPadding = if (hideDock) 0.dp else
+        (if (compact) 64.dp else 94.dp) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var mediaSheet by rememberSaveable { mutableStateOf(false) }
     var steam by remember { mutableStateOf(prefs.getBoolean("steamArm64", false)) }
     var steamSheet by rememberSaveable { mutableStateOf(false) }
@@ -207,7 +219,8 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     }
     LaunchedEffect(runtime.installed, runtime.busy, runtime.username) {
         if (!runtime.busy) unlockKeyring = vault.saved(context)
-        if (runtime.installed && !runtime.busy && runtime.username == null && runtime.error == null) accountSheet = true
+        if (runtime.installed && !runtime.busy && runtime.username == null && runtime.error == null &&
+            (!runtime.waylandInstalled || runtimeMode == "PROOT")) accountSheet = true
     }
     val shell = remember(runtime.shellReady) {
         if (runtime.shellReady) ShellSession(RuntimeStore.directory(context).resolve("control")) else null
@@ -233,7 +246,9 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             else runCatching { DebianService.launch(context, action, password, resolution) }
                 .onFailure { RuntimeStore.change { old -> old.copy(error = it.message, stage = "Could not start service") } }
         }
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedNotifications", false) &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("askedNotifications", true).apply()
             pending.value = start; permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else start()
     }
@@ -253,7 +268,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     LaunchedEffect(Unit) { RuntimeStore.refresh(context) }
     LaunchedEffect(page) { if (page == Page.DEVICE && report == null) scan() }
     LaunchedEffect(desktopExitRequest) {
-        if (desktopExitRequest > 0) { fullscreen = false; page = Page.DESKTOP }
+        if (desktopExitRequest > 0) { reveal = false; fullscreen = false; page = Page.DESKTOP }
     }
     val viewing = page == Page.DESKTOP && runtime.desktop
     val immersive = fullscreen && viewing && runtime.anlandSocket == null
@@ -283,10 +298,11 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         if (immersive) bars?.hide(WindowInsetsCompat.Type.systemBars()) else bars?.show(WindowInsetsCompat.Type.systemBars())
         onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
     }
-    val pageFade = remember { Animatable(1f) }
-    LaunchedEffect(page) {
-        if (page == Page.DESKTOP || page == Page.SHELL) pageFade.snapTo(1f)
-        else { pageFade.snapTo(.65f); pageFade.animateTo(1f, tween(180)) }
+    // Never animate or capture a live X11 surface, WebView or terminal.
+    val enter = animations && page != Page.SHELL && !(viewing && runtime.anlandSocket == null)
+    val entrance = remember(page, enter) { Animatable(if (enter && !reveal) 0f else 1f) }
+    LaunchedEffect(entrance) {
+        if (entrance.value < 1f) entrance.animateTo(1f, tween(270, easing = androidx.compose.animation.core.FastOutSlowInEasing))
     }
     BackHandler(page != Page.HOME) {
         when {
@@ -296,9 +312,10 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             else -> page = Page.HOME
         }
     }
-    DroidDeskTheme(appearance) {
+    CompositionLocalProvider(LocalDeskMotion provides animations) {
+        DroidDeskTheme(appearance) {
         val allowWayland = runtimeMode != "PROOT" && "arm64-v8a" in Build.SUPPORTED_ABIS
-        val primary = runtime.primaryWorkspace(allowWayland)
+        val primary = runtime.primaryWorkspace(allowWayland, preferred)
         val art = rememberDesktopArt(allowWayland && !setup && (page == Page.DESKTOP ||
             (page == Page.HOME && primary == Workspace.TRIXIE)))
         val start13: () -> Unit = {
@@ -321,18 +338,28 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
         val backdrop = rememberGraphicsLayer()
         var sourceOrigin by remember { mutableStateOf(Offset.Zero) }
         val glass = appearance == Appearance.GLASS
-        val useBackdrop = glass && !reduced && Build.VERSION.SDK_INT >= 31 && page != Page.DESKTOP && page != Page.SHELL
+        val useBackdrop = glass && !reduced && Build.VERSION.SDK_INT >= 31 && !viewing && page != Page.SHELL && page != Page.LOGS
         Surface(color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)))) {
                 Box(Modifier.fillMaxSize().onGloballyPositioned { sourceOrigin = it.positionInRoot() }
-                    .then(if (page == Page.DESKTOP) Modifier else Modifier.graphicsLayer { alpha = pageFade.value })
+                    .then(if (!enter) Modifier else Modifier.graphicsLayer {
+                        val p = entrance.value
+                        alpha = .32f + .68f * p
+                        if (isDetails) translationX = 22.dp.toPx() * (1f - p)
+                        else translationY = 14.dp.toPx() * (1f - p)
+                    })
                     .drawWithContent {
                         // WebView's accelerated canvas must render directly. Recording it
                         // into the glass backdrop can leave only its grey background visible.
                         if (!useBackdrop) drawContent()
                         else { backdrop.record { this@drawWithContent.drawContent() }; drawLayer(backdrop) }
                     }) {
-                    if (page == Page.SHELL && primary == Workspace.TRIXIE && runtime.username == null && (!runtime.busy || runtime.desktop)) {
+                    if (page == Page.LOGS) {
+                        ActivityView(parentPage.title, runtimeMode, allowWayland, dockPadding,
+                            onBack = { page = parentPage },
+                            onStop = { DebianService.launch(context, DebianService.STOP) },
+                            onShare = { share(context, "DroidDesk log", it) })
+                    } else if (page == Page.SHELL && primary == Workspace.TRIXIE && (runtime.username == null || runtime.desktop) && (!runtime.busy || runtime.desktop)) {
                         Column(Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(28.dp).padding(bottom = dockPadding),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(44.dp))
@@ -358,10 +385,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                 if (runtime.nativeDisplay) IconButton(onClick = { keyboardRequest++ }) { Icon(Icons.Rounded.Keyboard, "Desktop keyboard") }
                                 IconButton(onClick = { mirrorError = null; mirrorSheet = true }) { Icon(Icons.Rounded.Cast, "Mirror desktop") }
                                 IconButton(onClick = {
-                                    if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                                        pending.value = { fullscreen = true }
-                                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else fullscreen = true
+                                    fullscreen = true
                                 }) { Icon(Icons.Rounded.Fullscreen, "Fullscreen desktop") }
                                 TextButton(onClick = { DebianService.launch(context, DebianService.STOP) }) { Text("Stop", color = MaterialTheme.colorScheme.error) }
                             }
@@ -371,7 +395,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                             else DesktopViewer(Modifier.fillMaxSize(), fullscreen = immersive)
                         }
                     } else Column(Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp).fillMaxSize()
-                        .verticalScroll(pageScroll).padding(horizontal = 20.dp).padding(top = if (compact) 4.dp else 14.dp, bottom = dockPadding + 18.dp),
+                        .then(if (page == Page.SETTINGS) Modifier.imePadding() else Modifier).verticalScroll(pageScroll).padding(horizontal = 20.dp).padding(top = if (compact) 4.dp else 14.dp, bottom = dockPadding + 18.dp),
                         verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 18.dp)) {
                         if (isDetails) {
                             TextButton(onClick = { page = parentPage }, contentPadding = PaddingValues(0.dp)) {
@@ -382,8 +406,16 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                             Page.HOME, Page.DESKTOP -> {
                                 val home = page == Page.HOME
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Title(if (home) "DroidDesk" else "Desktop", "")
-                                    Spacer(Modifier.weight(1f))
+                                    if (home) {
+                                        Icon(androidx.compose.ui.res.painterResource(R.drawable.debian_swirl), null,
+                                            Modifier.size(37.dp).graphicsLayer { scaleX = 1.55f; scaleY = 1.55f },
+                                            tint = MaterialTheme.colorScheme.secondary)
+                                        Spacer(Modifier.width(5.dp))
+                                    }
+                                    Text(if (home) "DroidDesk" else "Desktop",
+                                        modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold,
+                                        fontSize = if (compact) 26.sp else 32.sp, letterSpacing = (-1).sp)
+                                    Spacer(Modifier.width(6.dp))
                                     FilledIconButton(onClick = { details(Page.LOGS) }, colors = IconButtonDefaults.filledIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface)) {
                                         Icon(Icons.Rounded.History, "Activity log", modifier = Modifier.size(22.dp))
@@ -404,6 +436,10 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                     val is13 = desktop == Workspace.TRIXIE
                                     WorkspaceCard(desktop, runtime, art, compact,
                                         open = if (is13) start13 else start12,
+                                        onPin = if (desktops.size > 1 && runtime.installed && runtime.waylandInstalled) ({
+                                            preferred = desktop.name
+                                            prefs.edit().putString("homeWorkspace", desktop.name).apply()
+                                        }) else null, pinned = desktop == primary,
                                         options = { if (is13) waylandOptions = true else displaySheet = true },
                                         stop = { stop() })
                                 }
@@ -417,7 +453,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                         else -> "Chroot"
                                     }
                                     val wayland = primary == Workspace.TRIXIE
-                                    val hz = if (wayland) prefs.getInt("waylandHz", 0) else activeRate
+                                    val hz = if (wayland) waylandRate else activeRate
                                     val rate = if (hz > 0) "$hz Hz" else "Auto"
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         QuickAction(if (wayland) "Anland" else "Display",
@@ -433,7 +469,10 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                     }
                                     PhoneOverview { details(Page.DEVICE) }
                                     if (!runtime.busy && allowWayland && runtime.waylandInstalled && runtime.installed) {
-                                        SettingsGroup { SettingsRow(Icons.Outlined.DesktopWindows, "Debian 12", "Bookworm · GNOME X11") { page = Page.DESKTOP } }
+                                        SettingsGroup {
+                                            val other = if (wayland) Workspace.BOOKWORM else Workspace.TRIXIE
+                                            SettingsRow(Icons.Outlined.DesktopWindows, other.title, other.description) { page = Page.DESKTOP }
+                                        }
                                     }
                                 }
                             }
@@ -453,7 +492,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                                 processHelp = "help"
                                             }
                                         }
-                                        row(Icons.Rounded.Palette, "Appearance", if (glass) "Liquid Black" else "Material You") { details(Page.APPEARANCE) }
+                                        row(Icons.Rounded.Palette, "Appearance", if (glass) "Liquid Black · Motion and intro" else "Material You · Motion and intro") { details(Page.APPEARANCE) }
                                     }
                                     group("WORKSPACE") {
                                         if (runtimeMode == "DROIDSPACES") {
@@ -519,8 +558,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                     group("DEVICE & PERMISSIONS") {
                                         row(Icons.Rounded.Memory, "This phone", report?.model ?: Build.MODEL) { details(Page.DEVICE) }
                                         row(Icons.Rounded.Notifications, "Notifications", "Installation progress and stop control") {
-                                            if (Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                            else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                                            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                                         }
                                         row(Icons.Rounded.Security, "App permissions", "Managed by Android") {
                                             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
@@ -563,9 +601,20 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                     }
                                 }
                                 SettingsGroup {
-                                    SettingsSwitch(Icons.Rounded.Contrast, "Reduce glass effects", "Opaque dock for clarity and lower GPU use", reduced) { reduced = it; prefs.edit().putBoolean("reduceGlass", it).apply() }
+                                    SettingsSwitch(Icons.Rounded.Animation, "Motion", "Page transitions and button feedback", motion) {
+                                        motion = it; prefs.edit().putBoolean("motion", it).apply()
+                                    }
+                                    SettingsSwitch(Icons.Rounded.PlayCircle, "Launch animation", "Only on a fresh start", intro, enabled = motion) {
+                                        intro = it; prefs.edit().putBoolean("intro", it).apply()
+                                    }
+                                    if (animations) TextButton(onClick = { reveal = true }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                        Icon(Icons.Rounded.Replay, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Preview intro")
+                                    }
+                                    if (glass) SettingsSwitch(Icons.Rounded.Contrast, "Reduce glass effects", "Opaque dock for clarity and lower GPU use", reduced) { reduced = it; prefs.edit().putBoolean("reduceGlass", it).apply() }
                                 }
-                                Caption("The dock uses live backdrop blur on Android 12+ and optical edge distortion on Android 13+. Older phones use a translucent fallback.")
+                                if (!android.animation.ValueAnimator.areAnimatorsEnabled()) Caption("Android has turned animations off.")
                             }
                             Page.DEVICE -> {
                                 Title("This phone", "Host hardware and capabilities.")
@@ -593,59 +642,29 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                                 scanError?.let { Caption(it) }
                                 TextButton(onClick = scan) { Text("Refresh hardware") }
                             }
-                            Page.LOGS -> {
-                                val live by session
-                                Title("Activity", if (live.busy || live.log.isNotBlank()) live.stage else "Last session")
-                                val saved by produceState("", runtimeMode, live.busy) {
-                                    value = ""
-                                    if (!live.busy && live.log.isBlank()) value = withContext(Dispatchers.IO) {
-                                        val dirs = listOfNotNull(RuntimeStore.directory(context),
-                                            if (allowWayland) Anland.directory(context) else null)
-                                        dirs.map { File(it, "last.log") }.filter { it.isFile }
-                                            .maxByOrNull { it.lastModified() }?.let {
-                                                runCatching { it.readText() }.getOrNull()
-                                            }.orEmpty()
-                                    }
-                                }
-                                val raw = if (live.busy) live.log else live.log.ifBlank { saved }
-                                val output = remember(raw) { readableSessionLog(raw) }
-                                GlassCard {
-                                    SelectionContainer { Text(output.ifBlank { if (live.busy) "Waiting for output…" else "No session log available." }, fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 19.sp) }
-                                }
-                                if (output.isNotBlank()) PrimaryButton("Share log", Icons.Rounded.Share) { share(context, "DroidDesk log", output) }
-                                if (runtime.busy && !runtime.removing) OutlinedButton(onClick = { DebianService.launch(context, DebianService.STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Stop operation") }
-                            }
-                            Page.SHELL -> Unit
+                            Page.LOGS, Page.SHELL -> Unit
                             Page.VM -> VmSettings(runtime.busy) { launch(DebianService.VM, it) }
                         }
                     }
                 }
-                if (!immersive) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = 430.dp).padding(horizontal = 18.dp, vertical = if (compact) 4.dp else 10.dp)
+                if (!immersive && !hideDock) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = 430.dp).padding(horizontal = 18.dp, vertical = if (compact) 4.dp else 10.dp)
                     .windowInsetsPadding(WindowInsets.navigationBars)) {
                     val nav: @Composable () -> Unit = {
-                        Row(Modifier.fillMaxWidth().selectableGroup().padding(if (compact) 3.dp else 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf(Page.HOME, Page.DESKTOP, Page.SHELL, Page.SETTINGS).forEach { item ->
-                                val selected = (if (isDetails) parentPage else page) == item
-                                val tint by animateColorAsState(if (selected) MaterialTheme.colorScheme.secondary else if (glass) Color(0xFFB1B1B9) else MaterialTheme.colorScheme.onSurfaceVariant, label = "navigation")
-                                val highlight by animateColorAsState(if (selected) MaterialTheme.colorScheme.secondary.copy(alpha = .14f) else Color.Transparent, label = "selection")
-                                val iconScale by animateFloatAsState(if (selected) 1.06f else 1f, label = "icon")
-                                Column(Modifier.weight(1f).clip(RoundedCornerShape(28.dp))
-                                    .background(highlight)
-                                    .selectable(selected = selected, role = Role.Tab) {
-                                        if (page == item) scope.launch { pageScroll.animateScrollTo(0) }
-                                        else page = item
-                                    }.heightIn(min = 48.dp).padding(vertical = if (compact) 0.dp else 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = if (compact) Arrangement.Center else Arrangement.spacedBy(3.dp)) {
-                                    Icon(item.icon, if (compact) item.title else null, tint = tint, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
-                                    if (!compact) Text(item.title, fontSize = 11.sp, maxLines = 1, color = tint, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-                                }
-                            }
+                        DeskTabs(if (isDetails) parentPage else page, compact, glass) { item ->
+                            if (page == item) scope.launch {
+                                if (animations) pageScroll.animateScrollTo(0) else pageScroll.scrollTo(0)
+                            } else page = item
                         }
                     }
                     if (glass) GlassDock(backdrop, sourceOrigin, !useBackdrop, nav)
                     else Surface(shape = RoundedCornerShape(36.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, content = nav)
                 }
             }
+        }
+        if (reveal) {
+            BackHandler { reveal = false }
+            LaunchReveal { reveal = false }
+            return@DroidDeskTheme
         }
         if (setup && !runtime.busy) FirstRun(
             SetupChoices(if (prefs.contains("runtime")) runtimeMode else if (Anland.version(context) != null) "DROIDSPACES" else "PROOT", appearance, resolution,
@@ -745,8 +764,9 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
                 TextButton(onClick = { openLink(DroidspacesRuntime.KERNEL_GUIDE) }) { Text("Custom kernel guide ↗") }
             }
         }, confirmButton = { TextButton(onClick = { runtimeSheet = false }) { Text("Close") } })
-        if (waylandOptions) WaylandOptions(runtime, runtimeMode == "DROIDSPACES", ::openLink, rates, { waylandOptions = false }) { action, username, password ->
+        if (waylandOptions) WaylandOptions(runtime, runtimeMode == "DROIDSPACES", ::openLink, rates, { waylandRate = prefs.getInt("waylandHz", 0); waylandOptions = false }) { action, username, password ->
             waylandOptions = false
+            waylandRate = prefs.getInt("waylandHz", 0)
             page = if (action == DebianService.START13) Page.DESKTOP else Page.HOME
             if (username.isEmpty()) launch(action, password)
             else DebianService.launch(context, action, password, username = username)
@@ -904,6 +924,7 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
             }) { Text("Choose TV") } },
             dismissButton = { TextButton(onClick = { mirrorSheet = false }) { Text("Close") } }
         )
+        }
     }
 }
 
@@ -948,15 +969,28 @@ private fun DroidDeskApp(desktopExitRequest: Int) {
     }
 }
 @Composable private fun QuickAction(title: String, subtitle: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    Surface(onClick, modifier, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
-        if (LocalConfiguration.current.screenHeightDp < 500) Row(
-            Modifier.heightIn(min = 52.dp).padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.secondary)
-            Text(title, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-        } else Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.secondary); Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Text(subtitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+    val glass = MaterialTheme.colorScheme.background == Color.Black
+    val compact = LocalConfiguration.current.screenHeightDp < 500
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val accent = if (glass && icon == Icons.Rounded.Layers) Color(0xFFC4B3FF) else MaterialTheme.colorScheme.secondary
+    Surface(onClick, modifier.pressFeedback(source), shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface, border = deskBorder(glass), interactionSource = source) {
+        Column(Modifier.deskSheen(glass).padding(if (compact) 12.dp else 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(if (compact) 30.dp else 36.dp).background(accent.copy(alpha = .12f), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = accent, modifier = Modifier.size(21.dp))
+                }
+                if (compact) Text(title, Modifier.padding(start = 10.dp).weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                else Spacer(Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            }
+            if (!compact) {
+                Spacer(Modifier.height(11.dp))
+                Text(title, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            }
         }
     }
 }

@@ -23,6 +23,25 @@ private val terminalFormatting = Regex("""\x1B\[[0-9;:?]*[A-Za-z]""")
 
 internal fun readableSessionLog(raw: String) = raw.replace(terminalFormatting, "").replace("\r\n", "\n")
 
+internal fun RuntimeState.stopping() = copy(
+    desktop = false, shellReady = false, anlandSocket = null, steamFocus = false,
+    stage = "Stopping…", progress = null,
+)
+
+internal fun RuntimeState.finished() = copy(
+    busy = false, removing = false, desktop = false, anlandSocket = null,
+    waylandSession = false, shellReady = false, steamFocus = false, progress = null,
+    stage = if (error == null && (desktop || shellReady || stage == "Stopping…")) "Stopped" else stage,
+)
+
+internal inline fun cleanupStep(label: String, action: () -> Unit) {
+    try {
+        action()
+    } catch (failure: Exception) {
+        RuntimeStore.log("$label cleanup failed (${failure.javaClass.simpleName})")
+    }
+}
+
 object RuntimeStore {
     @Volatile var visible = false
     private val mutable = MutableStateFlow(RuntimeState())

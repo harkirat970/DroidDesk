@@ -38,8 +38,12 @@ object X11Runtime {
         val binding = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) { ready.complete(IX11Service.Stub.asInterface(binder)) }
             override fun onServiceDisconnected(name: ComponentName?) {
+                // The next session reuses the same stop marker. Ignore a
+                // delayed binder callback from a display we already unbound.
+                if (connection !== this) return
                 mutable.value = null
-                File(control, "stop").writeText("display stopped")
+                ready.completeExceptionally(IllegalStateException("X11 display disconnected"))
+                cleanupStep("Display stop signal") { File(control, "stop").createNewFile() }
                 RuntimeStore.log("Embedded X11 display stopped unexpectedly. Restart the desktop.")
             }
             override fun onNullBinding(name: ComponentName?) { ready.completeExceptionally(IllegalStateException("X11 binding failed")) }
@@ -87,7 +91,8 @@ object X11Runtime {
         val api = mutable.value ?: startingServer
         startingServer = null
         mutable.value = null
-        bootstrap?.dispose(); bootstrap = null
+        cleanupStep("Display surface") { bootstrap?.dispose() }
+        bootstrap = null
         runCatching { api?.shutdown() }
         connection?.let { runCatching { context.unbindService(it) } }
         connection = null

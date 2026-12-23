@@ -18,6 +18,8 @@ On a rooted Snapdragon phone with a compatible kernel, try **Debian 13 with Anla
 
 Debian 12 and 13 keep separate accounts, apps and files. [Setup, camera, audio and display options](docs/setup.md#debian-13-and-anland)
 
+If both desktops are installed, tap the star on the **Desktop** tab to choose which one appears on **Home**. An active session always takes priority. Tap the history icon to search the session log or jump to its latest line. You can preview the intro or turn off motion under **Settings → Appearance**.
+
 On Snapdragon 8 and 8+ Gen 1 phones with Droidspaces GPU passthrough, DroidDesk checks H.264 and VP9 playback at startup. The check covers hidden reference frames that could freeze 4K YouTube videos. Chrome uses hardware decoding if the frames match. Restart Debian 13 after updating to apply the fix. High frame rates still depend on the phone, temperature and video codec.
 
 ### Debian 12 · X11

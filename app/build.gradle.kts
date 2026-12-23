@@ -10,8 +10,8 @@ android {
         applicationId = "dev.androix.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 26
-        versionName = "0.10.5"
+        versionCode = 27
+        versionName = "0.11.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
@@ -21,7 +21,13 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; aidl = true; buildConfig = true }
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/libproot*.so" } }
-    buildTypes { release { isMinifyEnabled = false } }
+    buildTypes {
+        release { isMinifyEnabled = false }
+        debug {
+            // Optional isolated probe install keeps the signed app and guest data intact.
+            if (providers.gradleProperty("isolatedProbe").orNull == "true") applicationIdSuffix = ".probe"
+        }
+    }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))

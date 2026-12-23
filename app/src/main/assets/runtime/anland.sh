@@ -28,6 +28,9 @@ install_extras() {
     echo "Preparing Debian 13 packages: ${missing[*]}"
     "${apt[@]}" update && "${apt[@]}" install --no-remove --no-install-recommends -y "${missing[@]}"
 }
+# Both Droidspaces and chroot launch this script. The optional helper scopes
+# itself to this guest and reads the existing High performance preference.
+python3 -I /run/androix/performance.py </dev/null &
 if [ "${ANDROIX_CONTAINER:-0}" = 1 ]; then
     systemctl start droiddesk-session.service
     systemctl is-active --quiet droiddesk-session.service || { echo 'Debian session monitor unavailable.'; exit 77; }

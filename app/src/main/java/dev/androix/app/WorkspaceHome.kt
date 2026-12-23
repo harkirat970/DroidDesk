@@ -7,6 +7,8 @@ import android.os.PowerManager
 import android.os.StatFs
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,9 +41,10 @@ internal enum class Workspace(val title: String, val description: String) {
     VM("Virtual machine", "KVM")
 }
 
-internal fun RuntimeState.primaryWorkspace(allowWayland: Boolean): Workspace = when {
+internal fun RuntimeState.primaryWorkspace(allowWayland: Boolean, preferred: String? = null): Workspace = when {
     anlandSocket != null || (busy && waylandSession) -> Workspace.TRIXIE
     busy && !nativeDisplay -> Workspace.VM
+    installed && preferred == Workspace.BOOKWORM.name -> Workspace.BOOKWORM
     !busy && allowWayland && waylandInstalled -> Workspace.TRIXIE
     else -> Workspace.BOOKWORM
 }
@@ -92,7 +95,8 @@ private fun BoxScope.WorkspaceArt(wayland: Boolean, image: ImageBitmap?) {
 @Composable
 internal fun WorkspaceCard(
     workspace: Workspace, state: RuntimeState, art: ImageBitmap?, compact: Boolean,
-    open: () -> Unit, options: () -> Unit, stop: () -> Unit
+    open: () -> Unit, options: () -> Unit, stop: () -> Unit,
+    pinned: Boolean = false, onPin: (() -> Unit)? = null
 ) {
     val wayland = workspace == Workspace.TRIXIE
     val installed = if (wayland) state.waylandInstalled else state.installed
@@ -114,11 +118,17 @@ internal fun WorkspaceCard(
         else -> "Start desktop"
     }
     val shape = RoundedCornerShape(30.dp)
+    val source = remember { MutableInteractionSource() }
+    val running = state.desktop || state.shellReady
     val accent = if (wayland) Color(0xFFC0E8FF) else Color(0xFFDBD4FF)
     Box(Modifier.fillMaxWidth().clip(shape).background(if (wayland) Color(0xFF061827) else Color(0xFF1C1931))
-        .border(1.dp, Brush.linearGradient(listOf(Color(0x47FFFFFF), Color(0x0AFFFFFF), Color(0x33FFFFFF))), shape)) {
+            ) {
         WorkspaceArt(wayland, art)
-        Column(Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = if (compact) 10.dp else 17.dp)) {
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            listOf(Color.White.copy(.045f), Color.Transparent, Color.Black.copy(.19f)))))
+        Box(Modifier.matchParentSize().border(1.dp, Brush.linearGradient(
+            listOf(Color.White.copy(.32f), Color.White.copy(.025f), Color.White.copy(.16f))), shape))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = if (compact) 10.dp else 19.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.background(Color.Black.copy(alpha = .32f), CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -126,6 +136,11 @@ internal fun WorkspaceCard(
                     Text(status, color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
                 }
                 Spacer(Modifier.weight(1f))
+                if (onPin != null) IconButton(onClick = onPin) {
+                    Icon(if (pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        if (pinned) "On Home" else "Use ${workspace.title} on Home",
+                        tint = if (pinned) accent else Color.White)
+                }
                 if (workspace != Workspace.VM) IconButton(onClick = options) {
                     Box(Modifier.size(38.dp).background(Color.Black.copy(alpha = .38f), CircleShape)
                         .border(1.dp, Color.White.copy(alpha = .22f), CircleShape), contentAlignment = Alignment.Center) {
@@ -133,17 +148,18 @@ internal fun WorkspaceCard(
                     }
                 }
             }
-            Spacer(Modifier.height(if (compact) 2.dp else 14.dp))
-            Text(workspace.title, color = Color.White, fontSize = 32.sp, lineHeight = 38.sp,
+            Spacer(Modifier.height(if (compact) 2.dp else 20.dp))
+            Text(workspace.title, color = Color.White, fontSize = if (compact) 28.sp else 36.sp, lineHeight = if (compact) 32.sp else 42.sp,
                 letterSpacing = (-.9).sp, fontWeight = FontWeight.Bold)
             Text(workspace.description, color = accent, fontSize = 14.sp, lineHeight = 21.sp)
             if (!state.busy || state.desktop || state.shellReady) {
-                Spacer(Modifier.height(if (compact) 12.dp else 26.dp))
+                Spacer(Modifier.height(if (compact) 12.dp else 30.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = open, modifier = Modifier.weight(1f, fill = false).heightIn(min = 50.dp),
+                    Button(onClick = open, modifier = Modifier.weight(1f, fill = false).heightIn(min = 50.dp).pressFeedback(source),
+                        interactionSource = source,
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A1420)),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)) {
-                        Icon(if (installed || state.desktop) Icons.Rounded.PlayArrow else Icons.Rounded.Download, null)
+                        Icon(when { running -> Icons.Rounded.OpenInNew; needsUser -> Icons.Rounded.Person; installed -> Icons.Rounded.PlayArrow; else -> Icons.Rounded.Download }, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(7.dp))
                         Text(action, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -186,12 +202,17 @@ internal fun PhoneOverview(open: () -> Unit) {
         }
     }
     val scheme = MaterialTheme.colorScheme
-    Surface(onClick = open, shape = RoundedCornerShape(24.dp), color = scheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+    val source = remember { MutableInteractionSource() }
+    val glass = scheme.background == Color.Black
+    Surface(onClick = open, modifier = Modifier.pressFeedback(source), interactionSource = source,
+        shape = RoundedCornerShape(24.dp), color = scheme.surface, border = deskBorder(glass)) {
+        Column(Modifier.fillMaxWidth().deskSheen(glass).padding(18.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.PhoneAndroid, null, tint = scheme.secondary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(9.dp))
-                Text("${Build.MANUFACTURER} ${Build.MODEL}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(Build.MODEL, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("Android ${Build.VERSION.RELEASE}", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                Spacer(Modifier.width(6.dp))
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "This phone", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -210,8 +231,17 @@ private fun RowScope.CapacityMeter(label: String, capacity: Capacity?, color: Co
         Text(if (capacity == null) "—" else "%.1f GiB".format(capacity.available / 1073741824.0),
             fontSize = 20.sp, fontWeight = FontWeight.Medium)
         val fraction = if (capacity == null || capacity.total <= 0) 0f else capacity.available.toFloat() / capacity.total
-        Box(Modifier.fillMaxWidth().height(5.dp).background(color.copy(alpha = .15f), CircleShape)) {
-            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(color, CircleShape))
+        val progress = animateFloatAsState(fraction.coerceIn(0f, 1f),
+            if (LocalDeskMotion.current) tween(460) else snap(), label = label)
+        Canvas(Modifier.fillMaxWidth().height(9.dp)) {
+            val count = 32
+            val pitch = size.width / count
+            for (i in 0 until count) {
+                val x = (i + .5f) * pitch
+                val fill = (progress.value * count - i).coerceIn(0f, 1f)
+                drawLine(color.copy(alpha = .16f + .84f * fill), Offset(x, pitch * .25f),
+                    Offset(x, size.height - pitch * .25f), pitch * .52f, StrokeCap.Round)
+            }
         }
     }
 }

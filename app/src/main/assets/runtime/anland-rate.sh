@@ -43,5 +43,16 @@ while [ ! -f "$CONTROL/stop" ] && [ ! -f "$CONTROL/release-refresh" ]; do
     elif [ "$active" = 1 ]; then
         restore
     fi
-    sleep 2
+    # Give an already requested rate time to settle before GNOME imports
+    # its first display. Keep the normal heartbeat cadence while waiting.
+    if [ "$active" = 0 ] && [ -e "$CONTROL/waiting-for-anland" ]; then
+        ticks=0
+        while [ "$ticks" -lt 10 ] && [ -e "$CONTROL/waiting-for-anland" ] &&
+                [ ! -e "$CONTROL/stop" ] && [ ! -e "$CONTROL/release-refresh" ]; do
+            sleep .2
+            ticks=$((ticks + 1))
+        done
+    else
+        sleep 2
+    fi
 done

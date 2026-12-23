@@ -28,6 +28,7 @@ class DebianService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cancelled = AtomicBoolean(false)
     private var job: Job? = null
+    private var latestStartId = 0
     private var wake: PowerManager.WakeLock? = null
     private lateinit var directory: File
     private lateinit var control: File
@@ -53,9 +54,12 @@ class DebianService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Stop and duplicate launch intents also advance Android's start ID.
+        // stopSelf with the original launch ID would leave the service alive.
+        latestStartId = startId
         val action = intent?.action ?: return START_NOT_STICKY
-        if (action == STOP) { requestStop(); if (job?.isActive != true) stopSelf(); return START_NOT_STICKY }
-        if (job?.isActive == true) return START_NOT_STICKY
+        if (action == STOP) { requestStop(); if (job == null) stopSelf(startId); return START_NOT_STICKY }
+        if (job != null) return START_NOT_STICKY
         wayland = action in listOf(INSTALL13, START13, PASSWORD13, REMOVE13)
         if (!wayland && action !in listOf(INSTALL, START, SHELL, VM, ACCOUNT, MEDIA, GPU, ARM32, DRIVER_IMPORT, DRIVER_RESTORE, REMOVE)) { stopSelf(); return START_NOT_STICKY }
         proot = RuntimeStore.mode(this) == "PROOT"
@@ -139,8 +143,7 @@ class DebianService : Service() {
                         check(File(directory, "installed").isFile) { "Install Debian 13 in Settings first." }
                         Anland.problem(this@DebianService, container)?.let { error(it) }
                         if (container) {
-                            val support = DroidspacesRuntime.probe(this@DebianService)
-                            check(support.available) { support.detail }
+                            prepareDroidspaces()
                             check(File(control, "graphics").readText() == "auto") { "Enable GPU passthrough in Droidspaces options." }
                         }
                         File(control, "waiting-for-anland").writeText("1")
@@ -158,7 +161,7 @@ class DebianService : Service() {
                             runGuest("desktop")
                         } finally {
                             monitorRefresh = false
-                            File(control, "stop").writeText("stop")
+                            signalStop()
                             helper?.waitFor(4, TimeUnit.SECONDS)
                         }
                     }
@@ -223,30 +226,32 @@ class DebianService : Service() {
                 } else desktop()
             } catch (e: Exception) {
                 val message = if (cancelled.get()) {
-                    if (action == INSTALL) "Stopped. An interrupted installation can be retried." else "Desktop stopped."
+                    if (action == INSTALL || action == INSTALL13) "Installation stopped." else "Operation stopped."
                 } else e.message ?: "Operation failed"
                 RuntimeStore.log(message)
                 RuntimeStore.change { it.copy(stage = if (cancelled.get()) "Stopped" else "Needs attention", error = if (cancelled.get()) null else message) }
             } finally {
-                media?.close()
+                // A full filesystem or a dead display binder must never strand
+                // the service in "Stopping" or keep its wake lock held.
+                cleanupStep("Media") { media?.close() }
                 media = null
-                withContext(NonCancellable) { audio?.stop(); audio = null }
-                X11Runtime.stop(this@DebianService)
+                cleanupStep("Audio") { withContext(NonCancellable) { audio?.stop() } }
+                audio = null
+                cleanupStep("Display") { X11Runtime.stop(this@DebianService) }
                 if (!removing) {
-                    File(control, "password").delete()
-                    File(control, "xauthority").delete()
-                    File(directory, "last.log").writeText(RuntimeStore.state.value.log)
+                    cleanupStep("Credentials") { File(control, "password").delete() }
+                    cleanupStep("Display cookie") { File(control, "xauthority").delete() }
+                    cleanupStep("Session log") { File(directory, "last.log").writeText(RuntimeStore.state.value.log) }
                 }
-                if (removing || action == INSTALL || wayland) RuntimeStore.refresh(this@DebianService)
-                wake?.let { if (it.isHeld) it.release() }; wake = null
+                if (removing || action == INSTALL || wayland) cleanupStep("Workspace") { RuntimeStore.refresh(this@DebianService) }
                 // Publish idle on the service thread after cleanup. A new action
                 // must not observe idle while the previous job still rejects it.
                 withContext(NonCancellable + Dispatchers.Main) {
+                    releaseWakeLock()
                     job = null
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf(startId)
-                    RuntimeStore.change { it.copy(busy = false, removing = false, desktop = false, anlandSocket = null,
-                        waylandSession = false, shellReady = false, steamFocus = false, progress = null) }
+                    cleanupStep("Notification") { stopForeground(STOP_FOREGROUND_REMOVE) }
+                    stopSelf(latestStartId)
+                    RuntimeStore.change { it.finished() }
                 }
             }
         }
@@ -311,8 +316,6 @@ class DebianService : Service() {
         }
         Os.chmod(File(control, "graphics").path, 420) // Read by Debian uid 1000, not Android's app UID.
         File(control, "x11-socket-dir").writeText(X11Runtime.socketDirectory(this).path)
-        val memory = getSharedPreferences("androix", MODE_PRIVATE).getInt("containerMemory", 0).takeIf { it in listOf(0, 2, 4, 6, 8) } ?: 0
-        File(control, "container-memory").writeText(memory.toString())
         File(control, "audio").writeText(if (getSharedPreferences("androix", MODE_PRIVATE).getBoolean("audio", true)) "on" else "off")
         Os.chmod(File(control, "audio").path, 420)
         File(control, "keyboard").writeText(getSharedPreferences("androix", MODE_PRIVATE).getBoolean("debianKeyboard", false).toString())
@@ -446,6 +449,13 @@ class DebianService : Service() {
         }
     }
 
+    private suspend fun prepareDroidspaces() {
+        val support = DroidspacesRuntime.probe(this)
+        val prefs = getSharedPreferences("androix", MODE_PRIVATE)
+        support.writeLimits(control, prefs.getInt("containerMemory", 0), prefs.getInt("containerCpu", 0))
+        RuntimeStore.log(support.detail)
+    }
+
     private suspend fun desktop() {
         check(File(directory, "installed").exists()) { "Install Debian first." }
         val rootfs = File(directory, "rootfs")
@@ -453,12 +463,7 @@ class DebianService : Service() {
         if (!container || File(control, "graphics").readText() == "auto") prepareGraphics()
         prepareMedia()
         if (container) {
-            val support = DroidspacesRuntime.probe(this)
-            check(support.available) { support.detail }
-            RuntimeStore.log(support.detail)
-            if (!support.memoryLimit) File(control, "container-memory").writeText("0")
-            val cpu = getSharedPreferences("androix", MODE_PRIVATE).getInt("containerCpu", 0)
-            File(control, "container-cpu").writeText(if (support.cpuLimit && cpu in setOf(1, 2, 4, 6)) cpu.toString() else "0")
+            prepareDroidspaces()
             if (!File(rootfs, "usr/share/androix/container-v1").isFile) {
                 RuntimeStore.change { it.copy(stage = "Preparing container login services") }
                 runGuest("container")
@@ -503,15 +508,13 @@ class DebianService : Service() {
         // A completed package-upgrade stage leaves its supervisor stop marker.
         // Clear it before starting the next stage, preserving explicit cancellation.
         File(control, "stop").delete()
-        if (cancelled.get()) { File(control, "stop").writeText("stop"); error("Stopped") }
+        if (cancelled.get()) { signalStop(); error("Stopped") }
         val arguments = if (container && action == "desktop") listOf("/system/bin/unshare", "-m", "/system/bin/sh",
             File(control, "droidspaces.sh").path, File(directory, "rootfs").path, control.path, "androix-${Process.myUid()}" + if (wayland) "-wayland" else "")
         else listOf("/system/bin/unshare", "-m") + (if (pidNamespace) listOf("-p", "-f") else emptyList()) +
             listOf("/system/bin/sh", File(control, "namespace.sh").path, File(directory, "rootfs").path, control.path, if (wayland) "anland" else action, if (pidNamespace) "pid" else "mount")
         val process = if (proot) ProotRuntime.builder(this, File(directory, "rootfs"), control, action).start()
             else ProcessBuilder("su", "-c", "exec " + arguments.joinToString(" ", transform = ::shellQuote)).redirectErrorStream(true).start()
-        try { process.outputStream.use { if (input != null) it.write(input) } }
-        finally { input?.fill(0) }
         val completed = AtomicBoolean(false)
         val reader = Executors.newSingleThreadExecutor()
         val result = reader.submit {
@@ -548,6 +551,10 @@ class DebianService : Service() {
         val start = SystemClock.elapsedRealtime()
         var stopRequested = 0L
         try {
+            // A failed write to a guest that exited during startup must take
+            // the same cleanup path as any other failed launch.
+            try { process.outputStream.use { if (input != null) it.write(input) } }
+            finally { input?.fill(0) }
             while (!process.waitFor(1000, TimeUnit.MILLISECONDS)) {
                 heartbeat()
                 val elapsed = SystemClock.elapsedRealtime() - start
@@ -556,7 +563,7 @@ class DebianService : Service() {
                     (action == "shell" && !completed.get() && elapsed > 45000) ||
                     (action == "desktop" && !completed.get() && elapsed > (if (container) 240000 else 120000)) ||
                     (action == "vm" && !completed.get() && elapsed > 1800000)) {
-                    File(control, "stop").writeText("stop")
+                    signalStop()
                     if (stopRequested == 0L) stopRequested = SystemClock.elapsedRealtime()
                     if (SystemClock.elapsedRealtime() - stopRequested > (if (container) 30000 else 15000)) break
                 }
@@ -571,19 +578,33 @@ class DebianService : Service() {
                 "Debian session failed. Check the live log for root, namespace, SELinux, package or GNOME errors. Android security policy was not changed."
             }
         } finally {
-            File(control, "stop").writeText("stop")
-            process.destroy()
-            if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroyForcibly()
+            signalStop()
+            cleanupStep("Guest process") {
+                process.destroy()
+                if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroyForcibly()
+            }
             runCatching { process.inputStream.close() }
             result.cancel(true); reader.shutdownNow()
         }
     }
 
+    private fun signalStop() = cleanupStep("Stop signal") {
+        // All supervisors watch for existence. No contents are needed and a
+        // repeated Stop must not truncate or follow an existing file.
+        File(control, "stop").createNewFile()
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wake ?: return
+        wake = null
+        cleanupStep("Wake lock") { if (lock.isHeld) lock.release() }
+    }
+
     private fun requestStop() {
-        if (removing) return
+        if (removing || job == null) return
         cancelled.set(true)
-        if (RuntimeStore.state.value.busy) RuntimeStore.change { it.copy(desktop = false, stage = "Stopping…", progress = null) }
-        if (::control.isInitialized) File(control, "stop").writeText("stop")
+        if (RuntimeStore.state.value.busy) RuntimeStore.change { it.stopping() }
+        signalStop()
     }
     // Opening Anland or pressing Home only backgrounds the activity. Swiping
     // DroidDesk out of Recents ends a session, never a package installation.
@@ -592,7 +613,7 @@ class DebianService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
-    override fun onDestroy() { requestStop(); scope.cancel(); wake?.let { if (it.isHeld) it.release() }; super.onDestroy() }
+    override fun onDestroy() { requestStop(); scope.cancel(); releaseWakeLock(); super.onDestroy() }
     override fun onTimeout(startId: Int, fgsType: Int) { requestStop(); stopSelf() }
 
     private fun notification(text: String): Notification {

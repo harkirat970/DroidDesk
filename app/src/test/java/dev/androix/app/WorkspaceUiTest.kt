@@ -10,6 +10,19 @@ import org.junit.Test
 class WorkspaceUiTest {
     private val both = RuntimeState(installed = true, waylandInstalled = true)
 
+    @Test fun pinnedDesktopNeverOverridesAnActiveSessionOrAMissingInstall() {
+        val pin = Workspace.BOOKWORM.name
+        assertEquals(Workspace.BOOKWORM, both.primaryWorkspace(true, pin))
+        assertEquals(Workspace.TRIXIE, both.copy(installed = false).primaryWorkspace(true, pin))
+        assertEquals(Workspace.TRIXIE, both.copy(busy = true, waylandSession = true).primaryWorkspace(true, pin))
+        assertEquals(Workspace.TRIXIE, both.primaryWorkspace(true, "unknown"))
+    }
+
+    @Test fun logMatchesIgnoreCaseAndDiscardBlankLines() {
+        assertEquals(listOf("GPU on", "gpu off"), activityLines("GPU on\n\nAudio\ngpu off", " gpu "))
+        assertTrue(activityLines("", "").isEmpty())
+    }
+
     @Test fun activityKeepsLogContentAndRemovesShellColorCommands() {
         assertEquals("[+] Ready\n[12] done", readableSessionLog("\u001B[1;32m[+]\u001B[0m Ready\r\n[12] done"))
     }
